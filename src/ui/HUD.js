@@ -1,3 +1,4 @@
+import { tr, zh } from './i18n.js';
 import { DEG } from '../core/MathUtil.js';
 import { DepotMap } from './DepotMap.js';
 
@@ -136,9 +137,9 @@ export class HUD {
       <div id="top">
         <div id="compass"><div class="strip"></div><div class="pings"></div><div class="caret"></div><div class="hdg">000</div></div>
         <div id="score">
-          <div class="side a"><div class="lbl">FRIENDLY</div><div class="num">0</div><div class="prog"><i></i></div></div>
-          <div class="mid"><div class="timer">10:00</div><div class="goal" role="status"></div><div class="reset"><kbd>F</kbd>RESET</div></div>
-          <div class="side b"><div class="lbl">ENEMY</div><div class="num">0</div><div class="prog"><i></i></div></div>
+          <div class="side a"><div class="lbl" data-label="FRIENDLY"></div><div class="num">0</div><div class="prog"><i></i></div></div>
+          <div class="mid"><div class="timer">10:00</div><div class="goal" role="status"></div><div class="reset"><kbd>F</kbd><span data-label="RESET"></span></div></div>
+          <div class="side b"><div class="lbl" data-label="ENEMY"></div><div class="num">0</div><div class="prog"><i></i></div></div>
         </div>
         <div id="objective" hidden>
           <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -146,7 +147,7 @@ export class HUD {
             <path class="bearing" fill="currentColor" d="M10 2.5 15.5 15 10 12.5 4.5 15Z"/>
             <path class="point" fill="currentColor" d="M10 4 16 10 10 16 4 10Z"/>
           </svg>
-          <span>Courtyard</span><b></b>
+          <span data-label="Courtyard"></span><b></b>
         </div>
       </div>
       <div id="killfeed"></div>
@@ -158,25 +159,26 @@ export class HUD {
       <div id="prompt"></div>
       <div id="banner"></div>
       <div id="health">
-        <div class="streak"><span class="lbl">STREAK</span><span class="pips"></span><span class="uavtag">UAV</span></div>
+        <div class="streak"><span class="lbl" data-label="STREAK"></span><span class="pips"></span><span class="uavtag">UAV</span></div>
         <div class="row"><div class="hp">100</div><div class="bars"><div class="bar"><i class="ghost"></i><i class="fill"></i><div class="ticks"></div></div><div class="stamina"><i></i></div></div></div>
       </div>
       <div id="ammo">
         <div class="weapon"><span class="name"></span><span class="mode"></span></div>
         <div class="count"><span class="mag">30</span><span class="reserve">120</span></div>
         <div class="bullets"></div>
-        <div class="equip"><span class="inspect" hidden><kbd>I</kbd>Inspect</span><span class="gr"></span><kbd>G</kbd></div>
+        <div class="equip"><span class="inspect" hidden><kbd>I</kbd><span data-label="Inspect"></span></span><span class="gr"></span><kbd>G</kbd></div>
       </div>
       <div id="death">
-        <div class="by">ELIMINATED BY</div>
+        <div class="by" data-label="ELIMINATED BY"></div>
         <div class="killer"></div>
         <div class="info"></div>
-        <div class="khp"><span>KILLER HEALTH</span><div class="kbar"><i></i></div><b></b></div>
+        <div class="khp"><span data-label="KILLER HEALTH"></span><div class="kbar"><i></i></div><b></b></div>
         <div class="deploy"><div class="dbar"><i></i></div><div class="dtxt"></div></div>
       </div>
       <div id="spawnfade"></div>
       <div id="scoreboard"><div class="sbhead"><div class="mname"></div><div class="mtime"></div></div><div class="cols"></div><div class="sbfoot"></div></div>
       <div id="fps"></div>
+      <div id="lookHint" data-label="Mouse or arrow keys to look · Esc to pause"></div>
     </div>`);
     document.body.appendChild(this.root);
     this.depotMap = new DepotMap(this.root);
@@ -213,7 +215,7 @@ export class HUD {
     for (let d = -360; d <= 720; d += 15) {
       const nd = ((d % 360) + 360) % 360;
       strip += dirs[nd] !== undefined
-        ? `<span class="cd${nd % 90 === 0 ? ' major' : ''}" style="left:${d * this.compassPxPerDeg}px">${dirs[nd]}</span>`
+        ? `<span class="cd${nd % 90 === 0 ? ' major' : ''}" style="left:${d * this.compassPxPerDeg}px" data-label="${dirs[nd]}"></span>`
         : `<span class="deg" style="left:${d * this.compassPxPerDeg}px">${nd}</span>`;
     }
     this.el.compass.innerHTML = strip;
@@ -232,6 +234,19 @@ export class HUD {
     this._crossGap = -1;
     this._inspectIdle = 0;
     this.streak(0);
+    this.refreshLanguage();
+  }
+
+  refreshLanguage() {
+    for (const el of this.root.querySelectorAll('[data-label]')) el.textContent = tr(el.dataset.label);
+    this._cache = {};
+    this._ammoMode = undefined;
+    this._sbT = 0;
+    this.el.death.classList.remove('on');
+    if (this.depotMap.root) {
+      this.depotMap.root.remove();
+      this.depotMap = new DepotMap(this.root);
+    }
   }
 
   show(v) {
@@ -326,11 +341,11 @@ export class HUD {
   killfeed(killer, victim, weapon, headshot, mine, type) {
     const g = this.game;
     const team = (a) => (g.mode.teams ? (a?.team === g.player.team ? 'ally' : 'enemy') : a === g.player ? 'ally' : 'enemy');
-    const nm = (a) => `<span class="${team(a)}${a === g.player ? ' you' : ''}">${esc(a.name)}</span>`;
+    const nm = (a) => `<span class="${team(a)}${a === g.player ? ' you' : ''}">${esc(a === g.player ? tr(a.name) : a.name)}</span>`;
     const icon = type === 'grenade' ? '<b class="ic frag"></b>' : type === 'melee' ? '<b class="ic knife"></b>' : '';
     const row = h(`<div class="row ${mine ? 'mine' : ''}">
       ${killer ? nm(killer) : ''}
-      <span class="wpn">${icon}${esc(weapon)}</span>${headshot ? '<span class="hs" title="Headshot"></span>' : ''}
+      <span class="wpn">${icon}${esc(tr(weapon))}</span>${headshot ? `<span class="hs" title="${tr('Headshot')}"></span>` : ''}
       ${nm(victim)}</div>`);
     this.el.feed.prepend(row);
     this.feedRows.push({ el: row, t: 7 });
@@ -343,7 +358,7 @@ export class HUD {
     this.tallySum += pts;
     this.tallyT = 2.6;
     if (!this.game.mode?.range) this.game.matchStats.xp += pts;
-    const line = h(`<div class="ln"><b>+${pts}</b><span>${esc(text)}</span></div>`);
+    const line = h(`<div class="ln"><b>+${pts}</b><span>${esc(tr(text))}</span></div>`);
     this.el.tallyLines.prepend(line);
     while (this.el.tallyLines.children.length > 4) this.el.tallyLines.lastChild.remove();
     const t = this.el.tallyTotal;
@@ -356,7 +371,7 @@ export class HUD {
   }
 
   killConfirm(victim, headshot) {
-    this.el.tallyName.innerHTML = `<i class="sk"></i>${esc(victim.name)}${headshot ? '<em>HEADSHOT</em>' : ''}`;
+    this.el.tallyName.innerHTML = `<i class="sk"></i>${esc(victim.name)}${headshot ? `<em>${tr('HEADSHOT')}</em>` : ''}`;
   }
 
   medal(key) {
@@ -366,7 +381,7 @@ export class HUD {
 
   _showMedal(key) {
     const m = MEDALS[key];
-    const el = h(`<div class="medal t${m.tier}">${medalSvg(key, 72)}<div class="mt">${m.title}</div></div>`);
+    const el = h(`<div class="medal t${m.tier}">${medalSvg(key, 72)}<div class="mt">${tr(m.title)}</div></div>`);
     this.el.medals.innerHTML = '';
     this.el.medals.appendChild(el);
     this.game.audio.ui('medal');
@@ -387,7 +402,7 @@ export class HUD {
     this.bannerT = 0;
     if (!big) { b.innerHTML = ''; b.className = ''; return; }
     b.className = '';
-    b.innerHTML = `<div class="big">${esc(big)}</div>${small ? `<div class="small">${esc(small)}</div>` : ''}`;
+    b.innerHTML = `<div class="big">${esc(tr(big))}</div>${small ? `<div class="small">${esc(tr(small))}</div>` : ''}`;
     void b.offsetWidth;
     b.className = `on ${cls}`;
     this.bannerT = dur > 0 ? dur + 0.45 : 0;
@@ -415,7 +430,7 @@ export class HUD {
       const secs = (nowMs - this.fpsT0) / 1000;
       const fps = this.fpsFrames / secs, scale = g.renderer.internalSize?.scale ?? g.renderer.dynScale ?? 1; // internal / output (FSR + dynamic res)
       this.el.fps.textContent = g.settings.fpsCounter
-        ? `${Math.round(fps)} FPS · ${(1000 / fps).toFixed(1)} ms · ${Math.round(scale * 100)}% res · ${g.renderer.lastFrameCalls} draws` : '';
+        ? `${Math.round(fps)} FPS · ${(1000 / fps).toFixed(1)} ms · ${Math.round(scale * 100)}% ${zh ? '分辨率' : 'res'} · ${g.renderer.lastFrameCalls} ${zh ? '次绘制' : 'draws'}` : '';
       this.el.fps.style.color = fps < 30 ? 'rgba(255,110,110,0.85)' : fps < 50 ? 'rgba(255,210,120,0.8)' : '';
       this.fpsT0 = nowMs; this.fpsFrames = 0;
     }
@@ -463,7 +478,7 @@ export class HUD {
     if (this._ammoMode !== mode) {
       this._ammoMode = mode;
       const pips = mode === 'auto' ? 3 : mode === 'burst' ? 2 : 1;
-      this.el.mode.innerHTML = `${mode.toUpperCase()}<span class="pips">${'<b></b>'.repeat(pips)}</span>`;
+      this.el.mode.innerHTML = `${tr(mode).toUpperCase()}<span class="pips">${'<b></b>'.repeat(pips)}</span>`;
     }
     if (this._grenades !== grenades) {
       this._grenades = grenades;
@@ -540,7 +555,7 @@ export class HUD {
       }
       if (this._cache.warn !== warn) {
         this._cache.warn = warn;
-        this.el.ammoWarn.innerHTML = warn ? (warn === 'RELOAD' ? '<kbd>R</kbd>RELOAD' : warn) : '';
+        this.el.ammoWarn.innerHTML = warn ? (warn === 'RELOAD' ? '<kbd>R</kbd>' + tr(warn) : tr(warn)) : '';
         this.el.ammoWarn.className = warn === 'RELOAD' || warn === 'NO AMMO' ? 'hot' : '';
       }
     }
@@ -613,16 +628,16 @@ export class HUD {
     this.root.classList.toggle('range', !!range);
     if (range) {
       a = rangeTotal(g.matchStats.hits); b = rangeTotal(range.points);
-      this._set(this.el.lblA, 'la', 'text', 'HITS'); this._set(this.el.lblB, 'lb', 'text', 'PTS');
+      this._set(this.el.lblA, 'la', 'text', tr('HITS')); this._set(this.el.lblB, 'lb', 'text', tr('PTS'));
       this._set(this.el.resetKey, 'rk', 'text', range.resetKey);
     } else if (mode.teams) {
       a = mode.score[p.team]; b = mode.score[1 - p.team];
-      this._set(this.el.lblA, 'la', 'text', 'FRIENDLY'); this._set(this.el.lblB, 'lb', 'text', 'ENEMY');
+      this._set(this.el.lblA, 'la', 'text', tr('FRIENDLY')); this._set(this.el.lblB, 'lb', 'text', tr('ENEMY'));
     } else {
       let lead = null;
       for (const x of g.actors) if (x !== p && (!lead || x.stats.kills > lead.stats.kills)) lead = x;
       a = p.stats.kills; b = lead?.stats.kills ?? 0;
-      this._set(this.el.lblA, 'la', 'text', 'YOU'); this._set(this.el.lblB, 'lb', 'text', lead ? lead.name.toUpperCase() : 'LEADER');
+      this._set(this.el.lblA, 'la', 'text', tr('YOU')); this._set(this.el.lblB, 'lb', 'text', lead ? lead.name.toUpperCase() : tr('LEADER'));
     }
     this._set(this.el.scoreA, 'sa', 'text', String(a));
     this._set(this.el.scoreB, 'sb', 'text', String(b));
@@ -634,7 +649,7 @@ export class HUD {
     this._set(this.el.timer, 'tm', 'text', range ? accuracy(g.matchStats) : `${Math.floor(tl / 60)}:${String(Math.floor(tl % 60)).padStart(2, '0')}`);
     this._set(this.el.timer, 'tc', 'color', !range && tl < 60 ? 'var(--enemy)' : '');
     const control = mode.control;
-    const goal = control ? `${control.status.toUpperCase()} · ${mode.scoreLimit}S` : `${mode.teams ? 'TDM' : 'FFA'} · ${mode.scoreLimit}`;
+    const goal = control ? `${tr(control.status).toUpperCase()} · ${mode.scoreLimit}${zh ? '秒' : 'S'}` : `${tr(mode.teams ? 'TDM' : 'FFA')} · ${mode.scoreLimit}`;
     this.root.classList.toggle('control', !!control);
     this._set(this.el.goal, 'gl', 'text', range ? '' : goal);
     this._set(this.el.goal, 'gc', 'color', control?.color ?? '');
@@ -652,10 +667,10 @@ export class HUD {
         this.el.deathfx.classList.add('on');
         const k = di.killer;
         const self = !k || k === p;
-        d.querySelector('.by').textContent = self ? 'YOU DIED' : 'ELIMINATED BY';
-        d.querySelector('.killer').textContent = self ? di.weapon : k.name;
+        d.querySelector('.by').textContent = tr(self ? 'YOU DIED' : 'ELIMINATED BY');
+        d.querySelector('.killer').textContent = self ? tr(di.weapon) : k.name;
         d.querySelector('.killer').className = 'killer' + (self ? ' self' : '');
-        d.querySelector('.info').innerHTML = self ? '' : `<span>${esc(di.weapon)}</span>${di.headshot ? '<span class="hs">HEADSHOT</span>' : ''}<span>${Math.round(di.distance)} m</span>`;
+        d.querySelector('.info').innerHTML = self ? '' : `<span>${esc(tr(di.weapon))}</span>${di.headshot ? `<span class="hs">${tr('HEADSHOT')}</span>` : ''}<span>${Math.round(di.distance)} m</span>`;
         const khp = d.querySelector('.khp');
         khp.style.display = self ? 'none' : '';
         khp.querySelector('i').style.transform = `scaleX(${(di.killerHp || 0) / 100})`;
@@ -666,7 +681,9 @@ export class HUD {
       const elapsed = Math.max(0, min - g.respawnTimer);
       d.querySelector('.dbar i').style.transform = `scaleX(${Math.min(1, elapsed / total).toFixed(3)})`;
       d.querySelector('.dbar').classList.toggle('ready', elapsed >= min);
-      this._set(d.querySelector('.dtxt'), 'dt', 'html', elapsed < min ? 'DEPLOYING…' : `<kbd>SPACE</kbd> DEPLOY NOW · AUTO ${Math.ceil(Math.max(0, total - elapsed))}s`);
+      this._set(d.querySelector('.dtxt'), 'dt', 'html', elapsed < min ? tr('DEPLOYING…') :
+        zh ? `<kbd>SPACE</kbd> 立即重生 · ${Math.ceil(Math.max(0, total - elapsed))} 秒后自动重生` :
+          `<kbd>SPACE</kbd> DEPLOY NOW · AUTO ${Math.ceil(Math.max(0, total - elapsed))}s`);
     } else if (this.el.death.classList.contains('on')) {
       this.el.death.classList.remove('on');
       this.el.deathfx.classList.remove('on');
@@ -686,7 +703,7 @@ export class HUD {
     objective.classList.toggle('inside', inside);
     this._set(objective, 'obj', '--zone', control.color);
     if (inside) {
-      this._set(range, 'obj', 'text', control.status === 'friendly' ? 'Scoring' : 'In zone');
+      this._set(range, 'obj', 'text', tr(control.status === 'friendly' ? 'Scoring' : 'In zone'));
       return;
     }
     const dx = control.center.x - p.position.x, dz = control.center.z - p.position.z;
@@ -828,9 +845,9 @@ export class HUD {
     const range = mode.range;
     sb.classList.toggle('ffa', !mode.teams && !range);
     sb.classList.toggle('range', !!range);
-    sb.querySelector('.mname').innerHTML = `${esc(mode.name)}<span>${esc(g.level.name || '')}</span>`;
+    sb.querySelector('.mname').innerHTML = `${esc(tr(mode.name))}<span>${esc(tr(g.level.name || ''))}</span>`;
     if (range) {
-      sb.querySelector('.mtime').textContent = range.points.toLocaleString('en-US') + ' PTS';
+      sb.querySelector('.mtime').textContent = range.points.toLocaleString('en-US') + (zh ? ' 分' : ' PTS');
       // A shot in flight can still score. Only check for these when Tab is open.
       const inFlight = range.pending?.filter(shot => shot.pending && !shot.hit).length ?? 0;
       const stats = [
@@ -838,20 +855,20 @@ export class HUD {
         ['Hit streak', range.combo], ['Best streak', range.best], ['Center hits', range.bullseyes], ['Moving hits', range.moving],
       ];
       sb.querySelector('.cols').innerHTML = '<dl>' + stats.map(([label, value]) =>
-        `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('') + '</dl>';
-      sb.querySelector('.sbfoot').innerHTML = `<span><kbd>${esc(range.resetKey)}</kbd>RESET STATS</span>`;
+        `<div><dt>${tr(label)}</dt><dd>${esc(value)}</dd></div>`).join('') + '</dl>';
+      sb.querySelector('.sbfoot').innerHTML = `<span><kbd>${esc(range.resetKey)}</kbd>${tr('RESET STATS')}</span>`;
       return;
     }
     sb.querySelector('.mtime').textContent = this.el.timer.textContent;
-    const row = (a, i) => `<tr class="${a === g.player ? 'me' : ''} ${a.alive ? '' : 'dead'}"><td class="rk">${i + 1}</td><td class="nm">${esc(a.name)}${a.alive ? '' : '<i class="sk"></i>'}</td><td class="n">${a.stats.score}</td><td class="n">${a.stats.kills}</td><td class="n">${a.stats.deaths}</td><td class="n">${a.stats.assists}</td><td class="n">${(a.stats.kills / Math.max(1, a.stats.deaths)).toFixed(2)}</td><td class="n dim">${a.isPlayer ? '—' : a.ping}</td></tr>`;
-    const head = '<tr><th></th><th>OPERATOR</th><th class="n">SCORE</th><th class="n">K</th><th class="n">D</th><th class="n">A</th><th class="n">K/D</th><th class="n">PING</th></tr>';
+    const row = (a, i) => `<tr class="${a === g.player ? 'me' : ''} ${a.alive ? '' : 'dead'}"><td class="rk">${i + 1}</td><td class="nm">${esc(a === g.player ? tr(a.name) : a.name)}${a.alive ? '' : '<i class="sk"></i>'}</td><td class="n">${a.stats.score}</td><td class="n">${a.stats.kills}</td><td class="n">${a.stats.deaths}</td><td class="n">${a.stats.assists}</td><td class="n">${(a.stats.kills / Math.max(1, a.stats.deaths)).toFixed(2)}</td><td class="n dim">${a.isPlayer ? '—' : a.ping}</td></tr>`;
+    const head = `<tr><th></th><th>${tr('OPERATOR')}</th><th class="n">${tr('SCORE')}</th><th class="n">${tr('K')}</th><th class="n">${tr('D')}</th><th class="n">${tr('A')}</th><th class="n">${tr('K/D')}</th><th class="n">${tr('PING')}</th></tr>`;
     const sorted = [...g.actors].sort((x, y) => y.stats.score - x.stats.score);
     let html;
     if (mode.teams) {
-      const t = (team, cls, label) => `<div class="${cls}"><h3><span>${label}</span><b>${mode.score[team]}</b></h3><table>${head}${sorted.filter((a) => a.team === team).map(row).join('')}</table></div>`;
+      const t = (team, cls, label) => `<div class="${cls}"><h3><span>${tr(label)}</span><b>${mode.score[team]}</b></h3><table>${head}${sorted.filter((a) => a.team === team).map(row).join('')}</table></div>`;
       html = t(g.player.team, 'ta', 'FRIENDLY') + t(1 - g.player.team, 'tb', 'ENEMY');
     } else html = `<div class="tf"><table>${head}${sorted.map(row).join('')}</table></div>`;
     sb.querySelector('.cols').innerHTML = html;
-    sb.querySelector('.sbfoot').innerHTML = `<span>ACCURACY <b>${accuracy(ms)}</b></span><span>HEADSHOTS <b>${ms.headshots}</b></span><span>BEST STREAK <b>${ms.bestStreak}</b></span><span>DAMAGE <b>${Math.round(ms.damage)}</b></span>`;
+    sb.querySelector('.sbfoot').innerHTML = `<span>${tr('ACCURACY')} <b>${accuracy(ms)}</b></span><span>${tr('HEADSHOTS')} <b>${ms.headshots}</b></span><span>${tr('BEST STREAK')} <b>${ms.bestStreak}</b></span><span>${tr('DAMAGE')} <b>${Math.round(ms.damage)}</b></span>`;
   }
 }

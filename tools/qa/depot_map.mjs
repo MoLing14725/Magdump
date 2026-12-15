@@ -358,11 +358,38 @@ text(72, 1120, `West crossover ${westLink} m     /     East crossover ${eastLink
 text(right, 1120, `Recast mesh  ${nav.inputHash()}`, 16, dim, 500, 'end', 'class="num"');
 add('</svg>');
 
-const file = new URL('../../docs/depot-routes.svg', import.meta.url);
-const drawing = svg.join('\n') + '\n';
-if (process.argv.includes('--check')) {
-  assert(await readFile(file, 'utf8') === drawing, 'Map is stale. Run node tools/qa/depot_map.mjs');
-} else {
-  await writeFile(file, drawing);
+// Keep both sheets on exactly the same geometry and label anchors.
+const labels = {
+  'IRONLINE DEPOT': '铁路线仓库', 'ON-FOOT ROUTES   /   116 × 116 m': '步行路线   /   116 × 116 米',
+  N: '北', 'WEST SPAWN': '西侧出生点', 'EAST SPAWN': '东侧出生点', WAREHOUSE: '仓库',
+  'CRANE HALL': '起重机厂房', RUINS: '废墟', 'PUMP HOUSE': '泵房', 'WEST ALLEY': '西巷', 'EAST ALLEY': '东巷',
+  'WEST SIDING': '西侧支线', 'EAST SIDING': '东侧支线', COURTYARD: '中庭', OFFICE: '办公楼', CONTAINERS: '集装箱区',
+  'BRIDGE  +2.85 m': '天桥 +2.85 m', 'CATWALK  +4.0 m': '步道 +4.0 m', 'DOCK  +1.2 m': '货台 +1.2 m',
+  'TOWER  +4.2 m': '高塔 +4.2 m', 'DISTANCE BY ROUTE': '各路线距离', 'MAP KEY': '图例',
+  'Metres from each spawn ring to the centre dot': '从各出生点到中心点的距离（米）',
+  'Totals use unrounded distances.': '总距离按未取整的数据计算。',
+  West: '西侧', East: '东侧', Total: '合计', Courtyard: '中庭', Warehouse: '仓库', Office: '办公楼',
+  'Walkable area': '可通行区域', 'Raised platform': '高台', Crossover: '连接通道', 'Stairs / ramp': '楼梯或坡道',
+  Doorway: '门口', 'Vault window': '可翻越的窗户', 'Spawn point': '出生点', 'Route start': '路线起点',
+  'OFFICE UPPER FLOOR': '办公楼二层',
+};
+function chineseLabel(text) {
+  return labels[text] ?? text
+    .replace(' doors', ' 扇门').replace(' vault windows', ' 扇可翻越的窗户').replace(' window exits', ' 个窗口出口')
+    .replace(' stairs', ' 处楼梯').replace(/ ramps$/, ' 处坡道').replace('West crossover', '西侧连接通道')
+    .replace('East crossover', '东侧连接通道').replace('Yard bridge with ramps', '货场天桥和坡道');
 }
-console.log(`Verified ${indices.length / 3} triangles and routes on ${nav.inputHash()}. ${file.pathname}`);
+const drawing = svg.join('\n') + '\n';
+const chinese = drawing
+  .replace('Ironline Depot walking routes', '铁路线仓库步行路线')
+  .replace(/<desc id="desc">.*?<\/desc>/, '<desc id="desc">上方为北。三条路线通过仓库、中庭和办公楼连接东西两侧出生点。虚线表示连接通道。东侧货场有两处坡道通往天桥。办公楼二层单独显示。</desc>')
+  .replace(/(<text [^>]*>)([^<]+)<\/text>/g, (_, tag, text) => tag + chineseLabel(text) + '</text>');
+for (const [suffix, content] of [['', drawing], ['.zh-CN', chinese]]) {
+  const file = new URL(`../../docs/depot-routes${suffix}.svg`, import.meta.url);
+  if (process.argv.includes('--check')) {
+    assert(await readFile(file, 'utf8') === content, 'Map is stale. Run node tools/qa/depot_map.mjs');
+  } else {
+    await writeFile(file, content);
+  }
+  console.log(`Verified ${indices.length / 3} triangles and routes on ${nav.inputHash()}. ${file.pathname}`);
+}

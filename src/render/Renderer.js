@@ -174,6 +174,14 @@ export const QUALITY_PRESETS = [
 ];
 /** Pixel-ratio cap per quality. With FSR on it caps the *internal* ratio (the expensive part); the output is native. */
 const PR_CAP = [0.75, 1, 1.5, 2];
+// Limit the final canvas as well as the world pass. Upscaling and compositing
+// still process every output pixel. Leave DOM text and the camera aspect alone.
+function outputLimit(settings) {
+  if (settings.renderBudget === 'lean') return 1600;
+  if (settings.renderBudget !== 'auto') return Infinity;
+  return [1600, 1920, 2560, Infinity][settings.quality] ?? Infinity;
+}
+
 const SUN_RADIUS = 18;
 const SUN_DISTANCE = 900;
 const RESOLUTION_WINDOW_MS = 700, STALL_MS = 250;
@@ -206,7 +214,7 @@ export function nextAdaptiveLevel(features, settings) {
     const changes = ADAPTIVE_STEPS[i].apply(features, settings);
     for (const key in changes) {
       if (key === 'godRays' && settings.fxGodRays === false) continue;
-      if (key === 'bloomLevels' && settings.fxBloom === false) continue;
+      if (key === 'bloomLevels' && (!features.bloom || settings.fxBloom === false)) continue;
       if (changes[key] !== features[key]) return i + 1;
     }
   }
@@ -520,6 +528,7 @@ export class Renderer {
     this.vignette = new VignetteEffect({ offset: 0.38, darkness: 0.32 });
     this.noise = new NoiseEffect({ blendFunction: BlendFunction.OVERLAY, premultiply: false });
     this.noise.blendMode.opacity.value = 0.02;
+    this.chroma._blendOn = this.chroma.blendMode.blendFunction;
     this.noise._blendOn = this.noise.blendMode.blendFunction;
     this.gradePass = new EffectPass(this.camera, this.toneMap, this.grade, this.vignette, this.chroma, this.noise);
     this.smaa = new SMAAEffect({ preset: SMAAPreset.HIGH });
@@ -633,6 +642,17 @@ export class Renderer {
   computeFeatures() {
     const s = this.settings, q = THREE.MathUtils.clamp(s.quality | 0, 0, 3);
     const f = { ...QUALITY_PRESETS[q], scaleMul: 1 };
+    // Cut decorative work only. Keep world depth, local feedback, fog,
+    // silhouettes and all gameplay cameras. The user's quality selection
+    // survives switching the budget back to Full.
+    const automatic = s.renderBudget === 'auto';
+    if (s.renderBudget === 'lean' || (automatic && q === 0)) {
+      Object.assign(f, { lean: true, ao: null, godRays: 0, bloom: false, lens: false,
+        probe: 0, vmShadow: 0, shadow: 1024, pcfLite: true, lights: 2, unify: 'lite',
+        pip: 256, pipEvery: 2, smaa: false });
+    } else if (automatic && q === 1) {
+      Object.assign(f, { godRays: 0, probe: 0, vmShadow: 0 });
+    }
     // Apple GPUs (ANGLE-Metal) on auto quality: skip the viewmodel probe's GPU→CPU readback and the extra viewmodel
     // shadow pass — both stall a tile-based GPU far more than they cost on desktop (gun falls back to hemi + rim + local lights).
     if (this.gpuInfo?.apple && s.qualityAuto !== false) { f.probe = 0; f.vmShadow = 0; }
@@ -659,7 +679,7 @@ export class Renderer {
     const f = this.features = this.computeFeatures();
     // A manual upscaler can keep the same resolution on Low, so resize
     // alone may retain every AO buffer. Leave temporary feature cuts warm.
-    if (s.quality === 0 && !f.ao && !this.benchRunning) this.aoPass.releaseTargets();
+    if ((s.quality === 0 || f.lean) && !f.ao && !this.benchRunning) this.aoPass.releaseTargets();
     if (f.ao && previous?.ao !== f.ao) this.aoPass.setQualityMode(f.ao);
     if (f.ao && this.aoPass.configuration.halfRes !== !!f.aoHalf) this.aoPass.configuration.halfRes = !!f.aoHalf;
     const bloomOn = !!f.bloom && on('fxBloom');
@@ -669,7 +689,10 @@ export class Renderer {
     if (f.godRays > 0 && this.godRays.samples !== f.godRays) this.godRays.samples = f.godRays;
     this.lensOn = on('fxLens') && f.lens !== false;
     this._setEffectActive(this.lens, this.lensOn || bloomOn);
-    this.caOn = on('fxCA');
+    // An empty HDR pass otherwise still visits the composer and its targets.
+    this.hdrPass.enabled = bloomOn || this.lensOn || this.godRays._active !== false;
+    this.caOn = !f.lean && on('fxCA');
+    if (this.chroma) this._setEffectActive(this.chroma, !f.lean);
     this.aaPass.enabled = f.smaa !== false;
     uploadRing.enabled = f.uploadRing === true; // opt-in until verified on Metal (benchmark A/B step turns it on)
     const r = this.renderer;
@@ -717,7 +740,10 @@ export class Renderer {
     // The output also backs textures. On high-DPI ultrawides a legal
     // canvas size can exceed the GPU's maximum texture dimension.
     const cap = (r.capabilities?.maxTextureSize || Infinity) / Math.max(w, h);
-    const outPR = Math.max(Math.min(ratio, cap), 1 / w, 1 / h);
+    const limit = outputLimit(s);
+    // Cap both the long edge and area, also on portrait and square screens.
+    const budget = Math.min(limit / Math.max(w, h), limit * Math.sqrt(9 / (16 * w * h)));
+    const outPR = Math.max(Math.min(ratio, cap, budget), 1 / w, 1 / h);
     // setPixelRatio calls setSize itself. Use a single canvas write for a real
     // viewport or DPR change and leave it untouched on internal scale steps.
     if (size.x !== w || size.y !== h || r.getPixelRatio() !== outPR) r.setDrawingBufferSize(w, h, outPR);
@@ -747,7 +773,7 @@ export class Renderer {
     fsr.rcas = fsrOn;
     fsr.enabled = fsrOn || upscale;
     // EASU and RCAS work on the clean image. Grain at internal resolution would be enlarged or sharpened.
-    this._setEffectActive(this.noise, s.fxGrain !== false && !fsr.enabled);
+    this._setEffectActive(this.noise, !this.features.lean && s.fxGrain !== false && !fsr.enabled);
     // CAS only with upscaling Off (RCAS replaces it); sharper while dynamic resolution has dropped.
     this.sharpenPass.enabled = !fsrOn && (s.sharpness ?? 0.8) > 0 && s.sharpen !== false;
     this.sharpen.uniforms.get('sharpness').value = Math.min(1, (this._casBase ?? 0.55) + (1 - eff) * 0.9);
@@ -765,7 +791,9 @@ export class Renderer {
     this.internalSize = { w: iw, h: ih, scale: +eff.toFixed(3) };
     this.outputSize = { w: out.x, h: out.y, pixelRatio: outPR };
     const limited = !!autoSoftware && fsrOn && dpr > 1 && cap > 1;
-    const limitChanged = this.softwareDprLimited !== limited;
+    const budgetLimited = budget < Math.min(ratio, cap);
+    const limitChanged = this.softwareDprLimited !== limited || this.budgetLimited !== budgetLimited;
+    this.budgetLimited = budgetLimited;
     this.softwareDprLimited = limited;
     if (internalChanged || outputChanged || limitChanged) this.onResolutionChange?.();
   }
@@ -866,7 +894,7 @@ export class Renderer {
     const now = performance.now();
     if (this._drT0 === undefined) {
       this._drLast = this._drT0 = this._drOkSince = now;
-      this._drN = this._drHoldUntil = 0;
+      this._drHitches = this._drN = this._drHoldUntil = 0;
       this._drBackoff = 4000;
       return;
     }
@@ -880,15 +908,19 @@ export class Renderer {
     const sample = frameSampleMs(this, now, frameMs);
     if (sample === 0 && frameMs > 0) {
       this._drT0 = this._drOkSince = now;
-      this._drN = 0;
+      this._drHitches = this._drN = 0;
       return;
     }
+    // Several missed refreshes can be hidden by an otherwise fast window.
+    // Keep isolated spikes from triggering a costly target reallocation.
+    if (sample >= 50) this._drHitches++;
     this._drT0 += frameMs - sample;
     this._drN++;
     const span = now - this._drT0;
     if (span < RESOLUTION_WINDOW_MS) return;
     const ms = span / this._drN;
-    this._drT0 = now; this._drN = 0;
+    const repeated = this._drHitches >= 2;
+    this._drT0 = now; this._drN = this._drHitches = 0;
     // Under vsync a frame that fits takes ~16.7 ms (8.3 at 120 Hz), so "has headroom" can't be read from wall
     // time. Instead: step down on misses; after 3 s at refresh rate, probe one step up. If that probe causes misses
     // within 2 s, step back down and double the wait before the next probe (4 s → 60 s): no oscillation,
@@ -896,7 +928,7 @@ export class Renderer {
     let sc = this.dynScale;
     const floor = this._dynFloor ?? 0.55;
     const probing = now - (this._drLastUp ?? -1e9) < 2500;
-    if (ms > 19) {
+    if (ms > 19 || repeated) {
       if (probing) {
         // The probe step failed: undo it, remember the ceiling, back off exponentially before probing again.
         sc = this._drPrev;
@@ -933,7 +965,7 @@ export class Renderer {
     this.ads += (adsT - this.ads) * Math.min(1, dt * 8);
     this.vignette.darkness = 0.3 + this.ads * 0.12 + lowHealth * 0.35 + this.damagePulse * 0.25;
     this.grade.uniforms.get('saturation').value = 0.92 - lowHealth * 0.55;
-    this._updateSun();
+    if (this.hdrPass?.enabled !== false) this._updateSun();
     // Refresh world shadows once per frame in the world pass. With autoUpdate every
     // renderer.render(scene) re-rendered them — N8AO's two transparency passes and the PiP scope included.
     const sm = this.renderer.shadowMap;

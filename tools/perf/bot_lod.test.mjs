@@ -4,11 +4,37 @@ import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { CharacterTemplate } from '../../src/game/bots/Character.js';
+import { Character, CharacterTemplate } from '../../src/game/bots/Character.js';
 import { FPCamera } from '../../src/game/FPCamera.js';
 import { Bot } from '../../src/game/bots/Bot.js';
 import { BotOcclusion } from '../../src/render/Occlusion.js';
 import { lodReady, lodStats, SHADOW_PROXY_LAYER } from '../../src/render/Lod.js';
+
+test('initial distant poses spread over the first period without losing animation time', () => {
+  const samples = Array(8).fill(0);
+  for (let i = 0; i < 11; i++) {
+    let elapsed = 0;
+    const actor = Object.assign(Object.create(Character.prototype), {
+      root: {}, _lodAcc: 0, _hidden: true,
+      update(dt) { assert.equal(dt, 0); },
+      _lodInterval() { return 1 / 8; },
+      _animate(dt) { elapsed += dt; }, _afterPose() {},
+    });
+    actor.prepareSpawnPose({}, i);
+    for (let frame = 0; frame < 8; frame++) {
+      actor._lodAcc += 1 / 60;
+      actor.updatePose({});
+      if (actor._lodAcc === 0) samples[frame]++;
+    }
+    assert.ok(Math.abs(elapsed + actor._lodAcc - 8 / 60) < 1e-8);
+    assert.equal(actor._firstInterval, 1);
+    actor._lodInterval = () => { actor._hidden = false; return 1 / 8; };
+    actor.updatePose({});
+    assert.equal(actor._lodAcc, 0, 'reveals must refresh immediately');
+  }
+  assert.ok(Math.max(...samples) <= 2);
+  assert.equal(samples.reduce((a, b) => a + b), 11);
+});
 
 // Mirror Three's projectObject order. The render list retains the geometry pointer
 // before mesh.onBeforeRender runs, including on the very first frame of a camera cut.

@@ -183,10 +183,17 @@ export class Weapon {
     const s = this.stats;
     const shots = [];
 
-    // ADS blend (hold), blocked while sprinting / equipping / sprint-reload for non-tube.
-    const wantAds = input.aim && !input.sprinting && this.state !== 'equip' && this.state !== 'melee' && !input.mantling;
+    // A scope can cover the reload pose. Preserve a settled open view,
+    // but wait for the animation to finish before starting a new zoom.
+    const previousAds = this.adsT;
+    const allowZoom = this.state !== 'reload' || (!s.scope && previousAds === 1);
+    const wantAds = input.aim && !input.sprinting && !input.mantling &&
+      allowZoom && this.state !== 'equip' && this.state !== 'melee';
     const adsRate = 1 / Math.max(0.05, s.ads);
-    this.adsT = clamp(this.adsT + (wantAds ? adsRate : -adsRate * 1.3) * dt, 0, 1);
+    // Leave enough of the 170 ms lowering arc for the camera to settle
+    // before the new rig appears, even on the slowest zoom transitions.
+    const exitRate = this.state === 'equip' ? Math.max(10, adsRate * 1.3) : adsRate * 1.3;
+    this.adsT = clamp(this.adsT + (wantAds ? adsRate : -exitRate) * dt, 0, 1);
 
     // Sprint pose + lockout.
     this.sprintT = clamp(this.sprintT + (input.sprinting ? 5 : -1 / Math.max(0.05, s.sprintToFire)) * dt, 0, 1);
@@ -283,6 +290,9 @@ export class Weapon {
     if (!fired && !(want && canShoot)) this.cooldown = Math.max(0, this.cooldown);
 
     if (input.reloadPressed) this.reload();
+    // Reload can begin at the end of this update. A simultaneous aim
+    // press must not send a one-frame zoom pulse to the camera.
+    if (this.state === 'reload') this.adsT = Math.min(previousAds, this.adsT);
     return shots;
   }
 

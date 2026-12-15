@@ -115,3 +115,32 @@ test('pre-match backdrop pacing respects static software pages and hardware anim
   assert.equal(w.adsT, 1, 'reframing the menu altered the last pose');
   assert.equal(tick(100), 0, 'an idle menu redrew after leaving a match');
 });
+
+test('lean menus reuse the canvas across pages, redraw on resize and release it for live play', async () => {
+  const {g, equip, lock} = await inputFixture(['m4']);
+  equip();
+  lock(false);
+  window.__qaSkipRender = false;
+  g.started = false;
+  g.settings.renderBudget = 'lean';
+  g.menu = { page: 'home', isOpen: true };
+  const r = g.renderer;
+  let draws = 0;
+  r.features = { lean: true };
+  r.internalSize = { w: 960, h: 540 };
+  r.renderer.info.reset = () => {};
+  r.render = () => { draws++; };
+  for (const page of ['home', 'settings', 'controls', 'credits']) {
+    g.menu.page = page;
+    for (let i=0;i<60;i++) g.update(1/60);
+  }
+  assert.equal(draws, 1);
+  r.internalSize = { w: 1280, h: 720 };
+  g.update(1/60);
+  assert.equal(draws, 2);
+  g.menu.isOpen = false;
+  g.started = true;
+  lock(true);
+  for (let i=0;i<20;i++) g.update(1/60);
+  assert.equal(draws, 22);
+});

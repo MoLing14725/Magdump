@@ -1,3 +1,4 @@
+import { tr, zh } from '../ui/i18n.js';
 import { QUALITY_PRESETS } from './Renderer.js';
 
 /**
@@ -119,7 +120,7 @@ export async function runBenchmark(g, opts = {}) {
   const stepMs = opts.stepMs ?? 2500, settleMs = opts.settleMs ?? 700;
   const steps = opts.steps ? BENCH_STEPS.filter((st, i) => opts.steps.includes(i)) : BENCH_STEPS;
   const ui = overlay();
-  ui.innerHTML = '<b>Graphics benchmark</b> — preparing… Press Esc to cancel.';
+  ui.innerHTML = zh ? '<b>图形性能测试</b> · 准备中，按 Esc 取消。' : '<b>Graphics benchmark</b> — preparing… Press Esc to cancel.';
   const wasStarted = g.started, wasPaused = g.paused;
   const savedPlayer = g.player ? { pos: g.player.position.clone(), yaw: g.player.yaw, pitch: g.player.pitch } : null;
   menu?.close?.();
@@ -269,8 +270,9 @@ export async function runBenchmark(g, opts = {}) {
     if (fixed) Object.assign(out.env, { framesPerView, warmupFramesPerView: warmup, fixedDt });
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i];
-      const duration = fixed ? `${framesPerView} frames per view.` : `Allow at least ${Math.ceil(steps.length * (stepMs + settleMs) / 1000)} s plus loading.`;
-      ui.innerHTML = `<b>Graphics benchmark</b> — step ${i + 1}/${steps.length}: ${st.name}<br><span style="opacity:.6">${duration} Keep this tab visible. Press Esc to cancel.</span>`;
+      const duration = zh ? (fixed ? `每个视角 ${framesPerView} 帧。` : `预计至少 ${Math.ceil(steps.length * (stepMs + settleMs) / 1000)} 秒，另需加载时间。`) : fixed ? `${framesPerView} frames per view.` : `Allow at least ${Math.ceil(steps.length * (stepMs + settleMs) / 1000)} s plus loading.`;
+      ui.innerHTML = zh ? `<b>图形性能测试</b> · 第 ${i + 1}/${steps.length} 步 · ${tr(st.name)}<br><span style="opacity:.6">${duration}请保持此标签页可见，按 Esc 取消。</span>` :
+        `<b>Graphics benchmark</b> — step ${i + 1}/${steps.length}: ${st.name}<br><span style="opacity:.6">${duration} Keep this tab visible. Press Esc to cancel.</span>`;
       tourFrame = 0;
       R.bench = { ...st.o };
       R.applySettings();
@@ -358,48 +360,57 @@ export async function runBenchmark(g, opts = {}) {
 // can miss entire views on a slow device, so only compare complete tours.
 function report(out) {
   const { env: e, steps } = out, base = steps[0];
-  const warnings = out.error ? [out.error] : [];
+  const warnings = out.error ? [tr(out.error)] : [];
   const info = [];
   if (e.output) {
-    info.push(`${e.gpu || 'Unknown GPU'} · Tier ${e.tier ?? 'unknown'} · DPR ${e.dpr}`,
-      `${e.quality} · Upscaling ${e.upscaling || 'off'} · ${e.internal} → ${e.output} · Adaptive level ${e.adaptiveLevel}`,
-      `Parallel compile ${e.parallelCompile ? 'on' : 'off'} · GPU timer ${e.timerQuery ? 'available' : 'unavailable'}`);
-    if (e.framesPerView) info.push(`Per view · ${e.warmupFramesPerView} warm-up frames · ${e.framesPerView} timed frames · ${round(e.fixedDt * 1000)} ms simulation step`);
+    if (zh) {
+      info.push(`${e.gpu || '未知 GPU'} · 等级 ${e.tier ?? '未知'} · 像素比 ${e.dpr}`,
+        `${tr(e.quality)} · 超分辨率 ${tr(e.upscaling || 'off')} · ${e.internal} → ${e.output} · 自适应等级 ${e.adaptiveLevel}`,
+        `并行编译${e.parallelCompile ? '开启' : '关闭'} · GPU 计时${e.timerQuery ? '可用' : '不可用'}`);
+      if (e.framesPerView) info.push(`每个视角 · 预热 ${e.warmupFramesPerView} 帧 · 采样 ${e.framesPerView} 帧 · 模拟步长 ${round(e.fixedDt * 1000)} ms`);
+    } else {
+      info.push(`${e.gpu || 'Unknown GPU'} · Tier ${e.tier ?? 'unknown'} · DPR ${e.dpr}`,
+        `${e.quality} · Upscaling ${e.upscaling || 'off'} · ${e.internal} → ${e.output} · Adaptive level ${e.adaptiveLevel}`,
+        `Parallel compile ${e.parallelCompile ? 'on' : 'off'} · GPU timer ${e.timerQuery ? 'available' : 'unavailable'}`);
+      if (e.framesPerView) info.push(`Per view · ${e.warmupFramesPerView} warm-up frames · ${e.framesPerView} timed frames · ${round(e.fixedDt * 1000)} ms simulation step`);
+    }
     if (e.ua) info.push(e.ua);
   }
   const complete = r => r.frames > 0 && r.views.every(v => v.frames > 0);
-  if (steps.some(r => !complete(r))) warnings.push('Some steps missed views. Their frame times are excluded from comparisons.');
+  if (steps.some(r => !complete(r))) warnings.push(tr('Some steps missed views. Their frame times are excluded from comparisons.'));
   if (steps.some(r => r.frames > 0 && r.frames <= 100)) {
-    warnings.push('With 100 or fewer samples, p99 is the longest frame. With 20 or fewer, p95 is too.');
+    warnings.push(tr('With 100 or fewer samples, p99 is the longest frame. With 20 or fewer, p95 is too.'));
   }
-  if (e.timerQuery && steps.some(r => !r.gpuValid)) warnings.push('GPU times are hidden where queries failed or omitted frames.');
+  if (e.timerQuery && steps.some(r => !r.gpuValid)) warnings.push(tr('GPU times are hidden where queries failed or omitted frames.'));
   const rows = steps.map((r, i) => {
-    const title = `${i + 1}. ${r.name}${complete(r) ? '' : ' (partial)'}`;
+    const title = `${i + 1}. ${tr(r.name)}${complete(r) ? '' : tr(' (partial)')}`;
     const notes = [], lines = [];
-    if (!r.frames) return { title, summary: ['No samples'], notes, lines };
+    if (!r.frames) return { title, summary: [tr('No samples')], notes, lines };
     const missing = r.views.filter(v => !v.frames);
-    if (missing.length) notes.push('Missed ' + missing.map(v => v.name).join(', '));
+    if (missing.length) notes.push(tr('Missed ') + missing.map(v => tr(v.name)).join(', '));
     const delta = i && complete(base) && complete(r) ? ` · Δ ${(r.ms - base.ms).toFixed(2)} ms` : '';
-    const summary = [`${r.fps ?? '–'} fps`, `${r.medianMs} ms median`, `${r.maxMs} ms max`];
+    const summary = [`${r.fps ?? '–'} fps`, `${r.medianMs} ms ${tr('median')}`, `${r.maxMs} ms ${tr('max')}`];
     if (r.p10Fps != null) summary.push(`${r.p10Fps} fps P10`);
-    lines.push(`${r.frames} frames · ${r.ms} ms mean${delta} · ${r.p90} ms p90 · ${r.p95} ms p95 · ${r.p99} ms p99`,
+    if (zh) lines.push(`${r.frames} 帧 · 平均 ${r.ms} ms${delta} · ${r.p90} ms p90 · ${r.p95} ms p95 · ${r.p99} ms p99`,
+      `${r.over50} 帧超过 50 ms · ${r.over250} 帧超过 250 ms`);
+    else lines.push(`${r.frames} frames · ${r.ms} ms mean${delta} · ${r.p90} ms p90 · ${r.p95} ms p95 · ${r.p99} ms p99`,
       `${r.over50} over 50 ms · ${r.over250} over 250 ms`);
-    let gpu = 'GPU timing unavailable';
+    let gpu = tr('GPU timing unavailable');
     if (e.timerQuery) {
       const coverage = `${r.gpuFrames}/${r.frames}`;
-      if (r.gpuValid) gpu = `GPU ${r.gpuMs} ms (${coverage} samples)`;
+      if (r.gpuValid) gpu = `GPU ${r.gpuMs} ms (${coverage} ${tr('samples')})`;
       else {
-        const reason = r.gpuDisjoint ? 'timer reset' : r.gpuPending ? `${r.gpuPending} pending` : 'invalid or incomplete';
-        gpu = `GPU ${coverage} samples`;
-        notes.push(`GPU timing omitted (${coverage}, ${reason})`);
+        const reason = r.gpuDisjoint ? tr('timer reset') : r.gpuPending ? `${r.gpuPending} ${tr('pending')}` : tr('invalid or incomplete');
+        gpu = `GPU ${coverage} ${tr('samples')}`;
+        notes.push(`${tr('GPU timing omitted')} (${coverage}, ${reason})`);
       }
     }
-    lines.push(`Game update ${r.cpuMs} ms · ${gpu} · ${r.calls} draws · ${r.programs} programs (+${r.newPrograms})`,
-      'Mean ms (frames) · ' + r.views.map(v => `${v.name} ${v.ms ?? '–'} (${v.frames})`).join(' · '),
-      'Slowest frames · interval / game update / wait for next callback');
-    for (const f of r.worstFrames) lines.push(`#${f.frame} ${f.view}   ${f.ms} / ${f.cpuMs} / ${f.gapMs} ms`);
+    lines.push(`${tr('Game update')} ${r.cpuMs} ms · ${gpu} · ${r.calls} ${tr('draws')} · ${r.programs} ${tr('programs')} (+${r.newPrograms})`,
+      tr('Mean ms (frames)') + ' · ' + r.views.map(v => `${tr(v.name)} ${v.ms ?? '–'} (${v.frames})`).join(' · '),
+      tr('Slowest frames · interval / game update / wait for next callback'));
+    for (const f of r.worstFrames) lines.push(`#${f.frame} ${tr(f.view)}   ${f.ms} / ${f.cpuMs} / ${f.gapMs} ms`);
     if (!i && r.gpuPasses) {
-      lines.push('GPU time per pass');
+      lines.push(tr('GPU time per pass'));
       for (const [pass, ms] of Object.entries(r.gpuPasses).sort((a, b) => b[1] - a[1])) lines.push(`${pass}   ${ms.toFixed(2)} ms`);
     }
     return { title, summary, notes, lines };
@@ -408,7 +419,7 @@ function report(out) {
 }
 
 function formatReport({ warnings, info, rows }) {
-  const lines = ['Ironline graphics benchmark', ...warnings, ...info];
+  const lines = [tr('Ironline graphics benchmark'), ...warnings, ...info];
   for (const row of rows) {
     lines.push('', row.title, row.summary.join(' · '), ...row.notes, ...row.lines);
   }
@@ -441,8 +452,8 @@ function showResults(ui, out) {
     #gfxBench summary b { color:#ffda83; }
     #gfxBench article { margin:6px 0 0 16px; color:#ccd3da; text-wrap:pretty; }
   </style>
-  <header><b>Graphics benchmark</b>
-    <div><button data-bcopy>Copy results</button><button data-bclose>Close</button></div>
+  <header><b>${tr('Graphics benchmark')}</b>
+    <div><button data-bcopy>${tr('Copy results')}</button><button data-bclose>${tr('Close')}</button></div>
   </header>
   <section>
     ${details.warnings.length ? '<aside>' + lines(details.warnings) + '</aside>' : ''}
@@ -452,13 +463,13 @@ function showResults(ui, out) {
         ${notes.length ? '<aside>' + lines(notes) + '</aside>' : ''}
         <article>${lines(content)}</article>
       </details>`).join('')}
-    ${details.info.length ? '<details><summary>Device and settings</summary><article>' + lines(details.info) + '</article></details>' : ''}
+    ${details.info.length ? `<details><summary>${tr('Device and settings')}</summary><article>` + lines(details.info) + '</article></details>' : ''}
   </section>`;
   ui.scrollTop = 0;
   ui.querySelector('[data-bcopy]').onclick = async (ev) => {
-    try { await navigator.clipboard.writeText(text); ev.target.textContent = 'Copied'; } catch {
+    try { await navigator.clipboard.writeText(text); ev.target.textContent = tr('Copied'); } catch {
       const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
-      try { ev.target.textContent = document.execCommand('copy') ? 'Copied' : 'Copy failed'; } catch { ev.target.textContent = 'Copy failed'; }
+      try { ev.target.textContent = document.execCommand('copy') ? tr('Copied') : tr('Copy failed'); } catch { ev.target.textContent = tr('Copy failed'); }
       ta.remove();
     }
   };

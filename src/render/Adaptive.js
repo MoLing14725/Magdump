@@ -1,3 +1,4 @@
+import { tr } from '../ui/i18n.js';
 import { ADAPTIVE_STEPS, frameSampleMs, nextAdaptiveLevel } from './Renderer.js';
 import { saveSettings } from '../ui/Menu.js';
 
@@ -73,7 +74,7 @@ function toast(text) {
       + 'border-radius:2px;opacity:0;transition:opacity .4s ease;max-width:calc(100vw - 32px)';
     document.body.appendChild(el);
   }
-  el.textContent = text;
+  el.textContent = tr(text);
   el.style.opacity = '1';
   clearTimeout(el._t);
   el._t = setTimeout(() => { el.style.opacity = '0'; }, 5000);

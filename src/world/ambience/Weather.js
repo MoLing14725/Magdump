@@ -127,9 +127,13 @@ export class Weather {
 
   _syncQuality() {
     const q = THREE.MathUtils.clamp((this.game.settings?.quality ?? this.amb.quality ?? 2) | 0, 0, PARTICLES.length - 1);
-    if (q === this.quality) return;
+    const lean = !!this.game.renderer?.features?.lean;
+    if (q === this.quality && lean === this.lean) return;
+    this.lean = lean;
     this.quality = q;
-    const counts = PARTICLES[q];
+    const counts = lean ? { rain: Math.floor(PARTICLES[0].rain / 2), motes: 0, embers: 0, splashes: 0 } : PARTICLES[q];
+    this.motes.visible = counts.motes > 0;
+    this.embers.visible = counts.embers > 0;
     setParticleCount(this.rain.geometry, counts.rain);
     setParticleCount(this.motes.geometry, counts.motes);
     setParticleCount(this.embers.geometry, counts.embers);
@@ -418,7 +422,7 @@ export class Weather {
     ru.vel.value.set(ctx.wind.x * 0.8, -9, ctx.wind.z * 0.8);
     ru.lightCol.value.copy(L.ambient); ru.sunCol.value.copy(L.sun); ru.sunDir.value.copy(L.sunDir);
     syncFog(this.rainMat, this.scene);
-    for (const m of [this.moteMat, this.emberMat]) {
+    if (!this.lean) for (const m of [this.moteMat, this.emberMat]) {
       const u = m.uniforms;
       u.time.value = t; u.camPos.value.copy(cam);
       u.lightCol.value.copy(L.ambient); u.sunCol.value.copy(L.sun); u.sunDir.value.copy(L.sunDir);
@@ -440,6 +444,7 @@ export class Weather {
     k *= f.strength;
     this.lDir.intensity = k * 3.2;
     this.lHemi.intensity = k * 1.1;
+    if (!k) this.bolt.visible = false;
     this.boltMat.opacity = this.bolt.visible ? k : 0;
     ru.flash.value = k;
     this.flashLevel = k;

@@ -1008,6 +1008,7 @@ export class Character {
     this.magsDropped = [];
     this.handRelPos = new THREE.Vector3(); this.handRelQ = new THREE.Quaternion(); // gun relative to palm
     this._lodAcc = 0;
+    this._firstInterval = 1;
     this._strideWarp = 0;
     this._animated = false;
     this._hbFrame = -1;
@@ -1169,6 +1170,7 @@ export class Character {
     this.pivot.quaternion.identity();
     this.model.position.set(0, this.tpl.yOffset, 0);
     this._lodAcc = 1; // first update after spawn always samples a pose
+    this._firstInterval = 1;
     this._strideWarp = 0;
     this._resetWeaponParent();
   }
@@ -1375,6 +1377,15 @@ export class Character {
     this.updatePose(bot);
   }
 
+  // Evaluate the initial pose at the spawn camera while the match clock is
+  // stopped. Spread the next reduced-rate samples across one interval.
+  prepareSpawnPose(bot, index) {
+    this.update(0, bot);
+    // Consecutive actors usually belong to the same team. Interleave their
+    // phases without consuming gameplay randomness or adding animation time.
+    this._firstInterval = 1 - (index * 0.61803398875 % 1);
+  }
+
   /** Can also be called on reveal, after the camera moves but before drawing the bot. */
   updatePose(bot) {
     // A reveal can resample between camera passes. Require a draw since
@@ -1389,12 +1400,13 @@ export class Character {
       this._resetFootContacts();
       this.dblend?.reset();
     }
-    if (this._lodAcc < interval && !(wasHidden && !this._hidden)) {
+    if (this._lodAcc < interval * this._firstInterval && !(wasHidden && !this._hidden)) {
       if (drawn) this.root._heldFrame = bot.game?.frame;
       this._matrixFrame = -1; // lazy refresh by the renderer or hitboxes
       return;
     }
     const adt = Math.min(this._lodAcc, 0.25);
+    this._firstInterval = 1;
     this._lodAcc = 0;
     this._animate(adt, bot, this.speedS);
     this._afterPose(bot);

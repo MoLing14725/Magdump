@@ -8,12 +8,31 @@ import { BootCompileTimeout } from './render/BootCompile.js';
 import { FrameRecovery } from './render/FrameRecovery.js';
 import { Menu, loadSettings, saveSettings } from './ui/Menu.js';
 
+import { initLanguage, tr, zh } from './ui/i18n.js';
+
+if (document.documentElement) initLanguage();
 const settings = loadSettings();
 const canvas = document.getElementById('game');
 const loading = document.getElementById('loading');
 const bar = loading.querySelector('.bar i');
 const msg = loading.querySelector('.msg');
-const TIPS = [
+if (document.documentElement) {
+  loading.querySelector('.tag').textContent = tr('TACTICAL SHOOTER');
+  msg.textContent = zh ? '正在加载' : 'Loading';
+}
+const TIPS = zh ? [
+  '按住 M 查看仓库的三条路线和办公楼二层。',
+  '仓库争夺模式下，双方同时站在中庭圈内时，占领计时会暂停。',
+  '东侧货场的坡道通往天桥，也可以从桥下穿过。',
+  '按 Z 趴下，按 C 切换到蹲姿。',
+  '靠近敞开的窗户，按空格键翻越窗台。',
+  '双击 Shift 加速冲刺，冲刺时按 C 滑铲。',
+  '靠近矮墙时按空格键可以翻越。',
+  '按住 Tab 查看记分板和靶场统计。',
+  '连续击败 4 名对手且未阵亡，可获得无人机支援。',
+  '按 Esc 暂停，可在菜单里调整画质和鼠标灵敏度。',
+  '在主菜单点击模式或按数字键 1–4 开始游戏。',
+] : [
   'Hold M to check the three lanes and upper floors on the depot map.',
   'In Depot Control, the clock stops while both teams are in the courtyard ring.',
   'Take the east yard ramps to cross above the containers, or slip underneath.',
@@ -26,7 +45,7 @@ const TIPS = [
   'Tactical reloads keep a round chambered and are faster.',
   'Bots hear footsteps and gunfire. Walk with Alt or crouch to move quietly.',
 ];
-loading.querySelector('.tip').textContent = 'TIP · ' + TIPS[(Math.random() * TIPS.length) | 0];
+loading.querySelector('.tip').textContent = (zh ? '提示 · ' : 'TIP · ') + TIPS[(Math.random() * TIPS.length) | 0];
 
 const game = new Game(canvas, settings);
 window.__game = game; // debugging / automated playtests
@@ -47,13 +66,16 @@ async function boot() {
   try {
     const ready = await game.init((p, label) => {
       bar.style.width = `${Math.round(p * 100)}%`;
-      if (label) msg.textContent = String(label).split('/').pop().replace(/\.(glb|gltf|jpg|hdr|ogg)$/, '');
+      if (zh) {
+        const stage = tr(label);
+        msg.textContent = `${stage && stage !== label ? stage : '正在加载资源'} · ${Math.floor(p * 100)}%`;
+      } else if (label) msg.textContent = String(label).split('/').pop().replace(/\.(glb|gltf|jpg|hdr|ogg)$/, '');
     });
     if (ready === false || game.renderer?.renderer?.getContext?.()?.isContextLost?.()) return;
   } catch (e) {
     console.error(e);
     if (e instanceof BootCompileTimeout) return recovery.shaderTimeout();
-    msg.textContent = 'Failed to load: ' + e.message;
+    msg.textContent = (zh ? '加载失败，' : 'Failed to load: ') + e.message;
     return;
   }
   if (recovery.blocked) return;

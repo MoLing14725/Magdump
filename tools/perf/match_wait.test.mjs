@@ -48,6 +48,87 @@ function fixture() {
   return { win, game, menu, waiting, starts, status, listeners };
 }
 
+test('01 starts a live match via click or keyboard even without Web Audio and pointer lock', deadline, async t => {
+  t.mock.method(Menu.prototype, 'renderPage', () => {});
+  t.mock.method(console, 'warn', () => {});
+  for (const method of ['click', 'Digit1', 'Numpad1']) {
+    const { game, win, waiting, starts, status } = fixture();
+    const el = new EventTarget();
+    let open = true, busy = false;
+    const button = {
+      dataset: { act: 'tdm' },
+      setAttribute() { busy = true; }, removeAttribute() { busy = false; },
+      click() { el.dispatchEvent(new Event('click')); },
+    };
+    el.closest = () => button;
+    el.classList = { contains: () => open, remove() { open = false; } };
+    el.querySelector = selector => selector === '#menuSub' ? status : selector === '[data-act="tdm"]' ? button : {};
+    document.body = { appendChild() {} };
+    document.createElement = () => ({ content: { firstChild: el } });
+    game.audio = { init() { throw new Error('Web Audio unavailable'); } };
+    if (method === 'click') delete game.canvas.requestPointerLock;
+    else game.canvas.requestPointerLock = () => Promise.reject(new DOMException('Denied', 'NotAllowedError'));
+    const menu = new Menu(game);
+    const play = t.mock.method(menu, 'play');
+    const press = (code, extra) => document.dispatchEvent(Object.assign(new Event('keydown'), { code, ...extra }));
+    press('Digit1', { ctrlKey: true });
+    assert.ok(!busy);
+    if (method === 'click') button.click();
+    else press(method);
+    assert.ok(busy && el.inert);
+    press('Digit2');
+    await flush();
+    assert.match(status.textContent, /PREPARING MATCH/);
+    waiting.resolve();
+    assert.equal(play.mock.callCount(), 1);
+    await play.mock.calls[0].result;
+    assert.deepEqual(starts, ['tdm']);
+    assert.ok(game.started && !game.paused && !menu.isOpen && !busy && !el.inert);
+    assert.ok(game.input.freeLook && !document.pointerLockElement);
+    const key = code => win.dispatchEvent(Object.assign(new Event('keydown'), { code }));
+    key('KeyW');
+    key('ArrowRight');
+    assert.ok(game.input.is('forward'));
+    assert.ok(game.input.consumeMouse(1 / 60).x > 0);
+    let paused = false;
+    game.input.onLockChange = captured => { paused = !captured; };
+    key('Escape');
+    assert.ok(paused && !game.input.hasControl && !game.input.is('forward'));
+    await menu.play('resume');
+    assert.ok(game.input.hasControl && !game.paused);
+    win.dispatchEvent(new Event('blur'));
+    assert.ok(!game.input.hasControl);
+  }
+});
+
+test('an unanswered capture prompt can time out, but Escape and focus loss still cancel launch', deadline, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const reason of ['timeout', 'escape', 'blur', 'hidden']) {
+    const { game, menu, win, waiting, starts } = fixture();
+    game.canvas.requestPointerLock = () => new Promise(() => {});
+    const launch = menu.play('tdm');
+    if (reason === 'escape') win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Escape' }));
+    t.mock.timers.tick(2000);
+    await flush();
+    if (reason === 'blur') win.dispatchEvent(new Event('blur'));
+    if (reason === 'hidden') {
+      document.hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    waiting.resolve();
+    await flush();
+    t.mock.timers.tick(1);
+    await launch;
+    assert.equal(menu.el.inert, false);
+    assert.deepEqual(starts, reason === 'timeout' ? ['tdm'] : []);
+    // A late grant must not capture the menu or interrupt an unlocked match.
+    document.pointerLockElement = game.canvas;
+    document.dispatchEvent(new Event('pointerlockchange'));
+    assert.equal(document.pointerLockElement, null);
+    assert.equal(game.input.freeLook, reason === 'timeout');
+  }
+});
+
 test('Escape, backgrounding and a deadline release Play without launching a stale round', deadline, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const reason of ['escape', 'unlock', 'queued unlock', 'hidden', 'pagehide', 'loss', 'timeout']) {

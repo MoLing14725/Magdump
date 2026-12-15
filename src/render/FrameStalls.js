@@ -1,3 +1,5 @@
+import { FrameGpuSamples } from './GpuTimer.js';
+
 const LIMIT = 16;
 const LONG_FRAME_MS = 50;
 const ms = (t) => Math.round(t * 10) / 10;
@@ -35,6 +37,7 @@ export class FrameStalls {
   constructor(game) {
     this.game = game;
     this.stages = {};
+    this.gpu = new FrameGpuSamples(game.renderer?.gpuTimer);
     // Keep live pacing independent of the 50 ms stall threshold. Reuse
     // these records across matches and sort only on a report request.
     this.samples = Array.from({ length: WINDOW }, () => ({}));
@@ -81,6 +84,9 @@ export class FrameStalls {
     this.next = 0;
     this.worst = null;
     this.frames = this.elapsed = this.peak = this.slow = this.severe = 0;
+    this.over33 = 0;
+    this.lastOutput = this.lastBudget = undefined;
+    this.gpu.clear();
     this.reset();
   }
 
@@ -89,6 +95,7 @@ export class FrameStalls {
   }
 
   reset() {
+    this.gpu.interrupt();
     if (this.start != null || this.firstWait != null) this.watch?.postMessage(-1);
     this.nextCounters = 0;
     this.start = this.renderStart = this.end = this.firstWait = null;
@@ -136,6 +143,8 @@ export class FrameStalls {
       meanMs: this.frames ? ms(this.elapsed / this.frames) : null,
       pacing: this.pacing(),
       peakMs: this.frames ? ms(this.peak) : null,
+      atLeast33ms: this.over33, gpuTiming: this.gpu.summary(),
+      renderBudget: this.lastBudget, outputSize: this.lastOutput && [this.lastOutput.w, this.lastOutput.h],
       atLeast50ms: this.slow, atLeast250ms: this.severe,
       worst: this.worst, recent: this.records,
       lastUnresponsiveFrame: this.lastHang,
@@ -158,6 +167,7 @@ export class FrameStalls {
       for (let i = 0; i < STAGES.length; i++) sample[STAGES[i]] = this.stages[STAGES[i]] ?? 0;
       this.frames++;
       this.elapsed += duration;
+      if (duration >= 33) this.over33++;
       if (duration >= LONG_FRAME_MS) {
         this.slow++;
         if (duration >= 250) this.severe++;
@@ -189,6 +199,7 @@ export class FrameStalls {
     this.firstWait = null;
     this.start = this.stageStart = now;
     this.renderStart = this.end = null;
+    this.gpu.begin(g.settings?.gpuSampling === true);
     this.beforePrograms = g.renderer.renderer.info.programs?.length ?? 0;
     this.width = g.renderer.internalSize.w;
     this.height = g.renderer.internalSize.h;
@@ -220,6 +231,7 @@ export class FrameStalls {
 
   finish() {
     const g = this.game;
+    this.gpu.end();
     if (this.renderStart == null || g.paused || !g.started) {
       // A live Range reset can clear the sample in the middle of update.
       this.reset();
@@ -230,6 +242,8 @@ export class FrameStalls {
     this.frame = g.frame;
     // The read can finish during the gap before the next callback.
     this.probeReadPending = !!g.viewmodel?._probeBusy;
+    this.lastOutput = g.renderer.outputSize;
+    this.lastBudget = g.settings?.renderBudget;
     const size = g.renderer.internalSize;
     this.w = size.w;
     this.h = size.h;

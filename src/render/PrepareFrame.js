@@ -444,6 +444,64 @@ export function assembleRoster(game, steps, signal, deadline) {
   })();
 }
 
+// The menu camera can face away from the spawn. Sampling everything from
+// there and then revealing it from the new eye causes two poses in one tick.
+// Never advance movement, navigation, AI, input or the match timer here.
+function* spawnPoses(game) {
+  game.fpcam.update(0, game.player, game.currentWeapon);
+  game.renderer.camera.updateMatrixWorld();
+  game.pvs?.update();
+  yield;
+  for (const [index, bot] of game.bots.entries()) {
+    bot.model.prepareSpawnPose(bot, index);
+    yield;
+  }
+  game.botOcclusion.update();
+}
+
+// Compiling material variants doesn't bind the new actors' vertex buffers,
+// bone textures or shadow geometry. Submit the first world pass to the
+// existing HDR target while the menu is still up. No HUD or post effects.
+const primedWorlds = new WeakSet();
+export async function prepareSpawnView(game, signal, deadline) {
+  const view = game.renderer, r = view.renderer, epoch = r.info;
+  const current = () => !signal.aborted && !document.hidden && !game.recovery?.blocked &&
+    r.info === epoch && !r.getContext?.().isContextLost();
+  const check = () => {
+    if (!current()) throw new DOMException('Launch interrupted', 'AbortError');
+    if (performance.now() >= deadline) throw new DOMException('Match setup timed out', 'TimeoutError');
+  };
+  check();
+  await watchPreparation(game, 'rosterSetup', () => assembleRoster(game, spawnPoses(game), signal, deadline));
+  check();
+  if (primedWorlds.has(epoch) || !view.composer?.inputBuffer || window.__qaSkipRender ||
+      deadline - performance.now() < 750) return;
+  await yieldLaunch(signal, true);
+  check();
+  if (deadline - performance.now() < 750) return;
+  primedWorlds.add(epoch);
+  watchPreparation(game, 'rosterSetup', () => {
+    const target = r.getRenderTarget(), face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel();
+    const needs = r.shadowMap.needsUpdate;
+    try {
+      r.shadowMap.needsUpdate = true;
+      r.setRenderTarget(view.composer.inputBuffer);
+      r.clear();
+      r.render(view.scene, view.camera);
+    } finally {
+      if (r.info === epoch) {
+        r.shadowMap.needsUpdate = needs;
+        r.setRenderTarget(target, face, mip);
+      }
+    }
+  });
+  check();
+  // Poll with zero wait; protect cancellation and leave room for activation.
+  const budget = Math.min(1200, deadline - performance.now() - 250);
+  if (budget > 0) await waitForUploads(r.getContext(), budget, current);
+  check();
+}
+
 // Load only this round's props, before a bot first comes into view. A solo
 // session and unused loadouts should consume no additional GPU memory.
 export function prepareRoster(game, signal, deadline = Infinity) {
@@ -480,9 +538,12 @@ export function prepareRoster(game, signal, deadline = Infinity) {
       watchPreparation(game, 'rosterSetup', () => drawActors(game, preview));
       check();
       const gl = r.getContext();
-      await waitForUploads(gl, Math.min(5000, deadline - performance.now() - 250),
+      const complete = await waitForUploads(gl, Math.min(5000, deadline - performance.now() - 250),
         () => !signal?.aborted && !document.hidden && r.info === epoch && !gl.isContextLost());
       check();
+      // If the small software draw already exhausted its wait budget, do
+      // not add a second scene submission to the busy queue at launch.
+      if (!complete) primedWorlds.add(epoch);
     }
   })();
 }

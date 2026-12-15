@@ -1,3 +1,4 @@
+import { tr } from '../ui/i18n.js';
 import { reloadLow } from '../core/GraphicsRetry.js';
 
 // Preserve the first error in a streak. A later error during cleanup or
@@ -105,7 +106,7 @@ export class FrameRecovery {
     g.audio?.pausePendingActions?.();
     this.resetClock();
     g.input?.clear();
-    if (document.pointerLockElement === g.canvas) g.input?.unlock();
+    if (g.input?.freeLook || document.pointerLockElement === g.canvas) g.input?.unlock();
 
     const live = g.started && g.match?.state === 'live';
     const reloadOnly = reason === 'context' || reason === 'shader';
@@ -139,15 +140,15 @@ export class FrameRecovery {
           #frame-recovery p { margin: 6px 0 10px; font-size: 14px; }
         }
       </style>
-      <h2 id="recovery-title" tabindex="-1" autofocus>${title}</h2>
-      <p id="recovery-detail">${detail}${reloadOnly ? ' Try Low for one session or reload with your usual settings.' : ''}${live ? ' Reloading ends this match.' : ''}</p>
+      <h2 id="recovery-title" tabindex="-1" autofocus>${tr(title)}</h2>
+      <p id="recovery-detail">${tr(detail)}${reloadOnly ? tr(' Try Low for one session or reload with your usual settings.') : ''}${live ? tr(' Reloading ends this match.') : ''}</p>
       ${!reloadOnly && this.firstError ? '<details><summary class="cause"></summary><pre class="trace"></pre></details>' : ''}
-      ${reloadOnly ? '<button class="low">Reload on Low</button>' : '<button class="retry">Retry</button>'}
-      <button class="reload">Reload game</button>`;
+      ${reloadOnly ? `<button class="low">${tr('Reload on Low')}</button>` : `<button class="retry">${tr('Retry')}</button>`}
+      <button class="reload">${tr('Reload game')}</button>`;
     if (!reloadOnly && this.firstError) {
       const first = this.firstError, last = this.lastError;
       const cause = panel.querySelector('.cause');
-      cause.textContent = 'Error details · ' + first.phase;
+      cause.textContent = tr('Error details') + ' · ' + first.phase;
       const format = e => `Frame ${e.frame} · ${e.phase}\n${e.trace}`;
       panel.querySelector('.trace').textContent = format(first) +
         (last.trace !== first.trace || last.phase !== first.phase ? '\n\n' + format(last) : '');
@@ -158,8 +159,8 @@ export class FrameRecovery {
       try { reloadLow(this.profile); }
       catch {
         panel.querySelector('.low').disabled = true;
-        panel.querySelector('#recovery-detail').textContent = 'A temporary Low retry is unavailable here. Reload with your usual settings.' +
-          (live ? ' Reloading ends this match.' : '');
+        panel.querySelector('#recovery-detail').textContent = tr('A temporary Low retry is unavailable here. Reload with your usual settings.') +
+          (live ? tr(' Reloading ends this match.') : '');
       }
     };
     panel.querySelector('.reload').onclick = () => { if (panel === this.panel) window.location.reload(); };

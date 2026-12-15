@@ -104,3 +104,81 @@ export class GpuTimer {
     return { frames: this.framesDone, ms, total: +total.toFixed(3), disjoint: this.disjoint };
   }
 }
+
+// Optional whole-frame sampling for the local match report. One outstanding
+// query at most, no pass instrumentation, no waits for an unavailable result.
+// The benchmark owns the same GL target and must never nest with this query.
+export class FrameGpuSamples {
+  constructor(timer) {
+    this.timer = timer;
+    this.clear();
+  }
+
+  clear() {
+    this.interrupt();
+    this.count = this.sum = this.peak = this.disjoint = this.tick = 0;
+    this.requested = false;
+  }
+
+  begin(requested) {
+    const timer = this.timer;
+    if (!requested || !timer?.available || timer.enabled || this.failed) {
+      if (this.query) this.interrupt();
+      return;
+    }
+    this.requested = true;
+    const { gl, ext } = timer;
+    this.tick++;
+    try {
+      if (this.pending && this.tick % 8 === 0) {
+        if (!gl.getQueryParameter(this.query, gl.QUERY_RESULT_AVAILABLE)) return;
+        if (gl.getParameter(ext.GPU_DISJOINT_EXT)) this.disjoint++;
+        else {
+          const ms = gl.getQueryParameter(this.query, gl.QUERY_RESULT) / 1e6;
+          if (Number.isFinite(ms) && ms >= 0) {
+            this.count++;
+            this.sum += ms;
+            this.peak = Math.max(this.peak, ms);
+          }
+        }
+        this.pending = false;
+      }
+      if (this.pending || this.tick % 30 !== 1) return;
+      this.query ??= gl.createQuery();
+      if (!this.query) return;
+      gl.getParameter(ext.GPU_DISJOINT_EXT); // Clear any pre-sample reset.
+      gl.beginQuery(ext.TIME_ELAPSED_EXT, this.query);
+      this.active = true;
+    } catch {
+      this.failed = true;
+      this.interrupt();
+    }
+  }
+
+  end() {
+    if (!this.active) return;
+    this.active = false;
+    try {
+      this.timer.gl.endQuery(this.timer.ext.TIME_ELAPSED_EXT);
+      this.pending = true;
+    } catch { this.failed = true; }
+  }
+
+  interrupt() {
+    this.end();
+    if (this.query) {
+      try { this.timer.gl.deleteQuery(this.query); } catch { this.failed = true; }
+      this.query = null;
+    }
+    this.pending = false;
+  }
+
+  summary() {
+    return {
+      available: !!this.timer?.available && !this.failed, requested: this.requested,
+      samples: this.count, disjoint: this.disjoint,
+      meanMs: this.count ? +(this.sum / this.count).toFixed(2) : null,
+      peakMs: this.count ? +this.peak.toFixed(2) : null,
+    };
+  }
+}

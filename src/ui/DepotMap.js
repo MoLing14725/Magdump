@@ -1,10 +1,12 @@
 import './depot-map.css';
+import { tr, zh } from './i18n.js';
 
 // The generated sheet has a 116 m square at (72, 142), 8 units per metre, and a
 // separate upper-floor detail. Crop the same cached asset for both panels.
 const sheet = new URL('../../docs/depot-routes.svg', import.meta.url).href;
+const chineseSheet = new URL('../../docs/depot-routes.zh-CN.svg', import.meta.url).href;
 const chart = (box) => `<svg class="dm-chart" viewBox="${box}" aria-hidden="true">
-  <image href="${sheet}" width="1600" height="1160"/>
+  <image href="${zh ? chineseSheet : sheet}" width="1600" height="1160"/>
 </svg>`;
 const arrow = `<svg class="dm-arrow" viewBox="-16 -16 32 32" aria-hidden="true">
   <circle r="12" fill="#0e1d26" stroke="#f4f8fa" stroke-width="1.5"/>
@@ -26,7 +28,7 @@ export class DepotMap {
   mount() {
     const root = this.root = document.createElement('section');
     root.id = 'depotMap';
-    root.setAttribute('aria-label', 'Ironline Depot route map');
+    root.setAttribute('aria-label', tr('Ironline Depot route map'));
     root.innerHTML = `
       <div class="dm-board">
         ${chart('72 142 928 928')}
@@ -34,29 +36,29 @@ export class DepotMap {
         <div class="dm-player">${arrow}</div>
       </div>
       <div class="dm-info">
-        <div class="dm-title"><strong>Ironline Depot</strong><span>↑ North up</span></div>
-        <div class="dm-position">${arrow}<span>You</span><b></b></div>
-        <div class="dm-control"><i></i><span>Courtyard</span><b></b></div>
+        <div class="dm-title"><strong>${tr('Ironline Depot')}</strong><span>${tr('↑ North up')}</span></div>
+        <div class="dm-position">${arrow}<span>${tr('You')}</span><b></b></div>
+        <div class="dm-control"><i></i><span>${tr('Courtyard')}</span><b></b></div>
         <div class="dm-key">
-          <span><i class="dm-door"></i>Door</span>
-          <span><i class="dm-window"></i>Vault window</span>
-          <span><i class="dm-stairs">↑</i>Stairs</span>
+          <span><i class="dm-door"></i>${tr('Door')}</span>
+          <span><i class="dm-window"></i>${tr('Vault window')}</span>
+          <span><i class="dm-stairs">↑</i>${tr('Stairs')}</span>
           <span class="dm-ramp">
             <svg viewBox="-9 -14 18 28" fill="none" stroke="currentColor" aria-hidden="true">
               <rect x="-8" y="-13" width="16" height="26" fill="#152731"/>
               <path d="M-5 0L0 -6L5 0M-5 7L0 1L5 7" stroke-width="3"/>
-            </svg>Ramp
+            </svg>${tr('Ramp')}
           </span>
-          <span><i class="dm-deck"></i>Raised area</span>
-          <span><i class="dm-link"></i>Crossover</span>
-          <span><i class="dm-spawn"></i>Team spawn</span>
-          <span><i class="dm-start"></i>Route start</span>
+          <span><i class="dm-deck"></i>${tr('Raised area')}</span>
+          <span><i class="dm-link"></i>${tr('Crossover')}</span>
+          <span><i class="dm-spawn"></i>${tr('Team spawn')}</span>
+          <span><i class="dm-start"></i>${tr('Route start')}</span>
         </div>
         <div class="dm-office">
-          <div>Office upper floor <b>+3.4 m</b></div>
+          <div>${tr('Office upper floor')} <b>+3.4 m</b></div>
           <div class="dm-detail">${chart('1093 835 445 201')}<div class="dm-upstairs">${arrow}</div></div>
         </div>
-        <div class="dm-close">Release <kbd>M</kbd> to close</div>
+        <div class="dm-close">${tr('Release')} <kbd>M</kbd> ${tr('to close')}</div>
       </div>`;
     const find = (selector) => root.querySelector(selector);
     this.player = find('.dm-player');
@@ -81,7 +83,7 @@ export class DepotMap {
     const width = 2 * g.level.bounds;
     marker(this.player, 0.5 + p.x / width, 0.5 + p.z / width, yaw);
     const degrees = (Math.round(-yaw * 180 / Math.PI) % 360 + 360) % 360;
-    const bearing = directions[Math.round(degrees / 45) % 8] + '  ' + String(degrees).padStart(3, '0') + '°';
+    const bearing = tr(directions[Math.round(degrees / 45) % 8]) + '  ' + String(degrees).padStart(3, '0') + '°';
     if (this.heading.textContent !== bearing) this.heading.textContent = bearing;
 
     // Match the office inset in tools/qa/depot_map.mjs. Keep the main marker visible upstairs.
@@ -101,7 +103,7 @@ export class DepotMap {
       this.control.style.color = this.zone.style.color = c.color;
     }
     const range = Math.round(Math.hypot(p.x - c.center.x, p.z - c.center.z));
-    const status = c.status + ' · ' + (c.contains(p) ? 'inside' : range + ' m');
+    const status = tr(c.status) + ' · ' + (c.contains(p) ? tr('inside') : range + ' m');
     if (this.status.textContent !== status) this.status.textContent = status;
   }
 }

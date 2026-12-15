@@ -65,6 +65,59 @@ test('a small paused launch within budget stays synchronous with a signal', t =>
   assert.deepEqual(shown, [true]);
 });
 
+test('spawn poses precede the first offscreen world pass without advancing play', async t => {
+  const { g, frames, shown, agents } = fixture(t, 2, { create: 0, spawn: 0 });
+  const log = [], previous = [{}, 2, 1], target = {}, r = g.renderer.renderer;
+  let bound = previous, polls = 0;
+  const controller = new AbortController();
+  const gl = {
+    isContextLost: () => false, fenceSync: () => ({}), flush() {}, deleteSync() { log.push('released'); },
+    TIMEOUT_EXPIRED: 1, ALREADY_SIGNALED: 2,
+    clientWaitSync(token, flags, wait) { assert.equal(wait, 0); return ++polls === 1 ? 1 : 2; },
+  };
+  Object.assign(r, {
+    shadowMap: { needsUpdate: false }, getContext: () => gl,
+    getRenderTarget: () => bound[0], getActiveCubeFace: () => bound[1], getActiveMipmapLevel: () => bound[2],
+    setRenderTarget(...args) { bound = args; }, clear() {},
+    render(scene, camera) {
+      assert.ok(scene === g.renderer.scene && camera === g.renderer.camera && bound[0] === target);
+      assert.ok(r.shadowMap.needsUpdate && !g.started);
+      log.push('draw');
+    },
+  });
+  g.renderer.composer = { inputBuffer: target };
+  g.renderer.camera = { updateMatrixWorld() { log.push('camera'); } };
+  g.fpcam.update = dt => assert.equal(dt, 0);
+  g.botOcclusion = { update() { log.push('visibility'); } };
+  const instance = g.charTemplate.instance;
+  g.charTemplate.instance = () => ({ ...instance(), prepareSpawnPose(bot, i) {
+    assert.ok(bot === g.bots[i] && bot.alive);
+    log.push(i);
+  } });
+  const pending = g.startMatch('tdm', controller.signal);
+  await new Promise(setImmediate);
+  assert.deepEqual(log, ['camera', 0, 1, 2, 'visibility']);
+  assert.equal(frames.size, 1);
+  t.mock.timers.tick(32);
+  await new Promise(setImmediate);
+  assert.equal(log.at(-1), 'draw');
+  assert.deepEqual(bound, previous);
+  assert.equal(r.shadowMap.needsUpdate, false);
+  assert.equal(g.match.state, 'preparing');
+  assert.equal(g.time + g.frame + shown.length, 0);
+  controller.abort();
+  t.mock.timers.tick(16);
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(log.at(-1), 'released');
+  assert.equal(agents.size + frames.size, 0);
+  assert.equal(g.match.state, 'idle');
+  await g.startMatch('tdm', new AbortController().signal);
+  assert.equal(log.filter(x => x === 'draw').length, 1);
+  assert.deepEqual(shown, [true]);
+  assert.equal(g.mode.timeLeft, 600);
+  assert.equal(g.match.state, 'live');
+});
+
 test('sliced 8v8 launch preserves seeded deployment, clock and held input', { timeout: 5000 }, async t => {
   const { g, frames, agents, shown } = fixture(t);
   let seed = 11245;

@@ -923,13 +923,14 @@ export class ViewModel {
    * Holster (lower-out) the current weapon, then call `onDone` (the caller swaps weapons there and
    * the new one plays its draw via setWeapon → equip). `holstering` is true while it is pending.
    */
-  holster(onDone, dur = HOLSTER_TIME) {
+  holster(target, onDone, dur = HOLSTER_TIME) {
     if (!this.rig) { onDone(); return; }
-    this._holster = { t: 0, dur, onDone, fromReload: !!this.reloading };
+    this._holster = { t: 0, dur, target, onDone, fromReload: !!this.reloading };
   }
 
   get holstering() { return !!this._holster; }
   get returningToSlot() { return !!this._holster?.reverse; }
+  get incomingWeapon() { return this.returningToSlot ? null : this._holster?.target; }
 
   reverseHolster(reverse) {
     if (this._holster) this._holster.reverse = reverse;
@@ -940,9 +941,10 @@ export class ViewModel {
     if (spawning) {
       this.throwPhase = null;
       this.throwU = this.throwK = this._throwBlend = 0;
-      this.reloadBlend = this.slideT = this.equipT = 0;
+      this.equipT = 0;
       this.flash.reset();
     }
+    if (spawning || this.rig?.weapon !== weapon) this.reloadBlend = this.slideT = 0;
     this._holster = null; this.holsterK = 0;
     this._scopeFresh = false;
     this.scopeLensMat.uniforms.fade.value = 0;

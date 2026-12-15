@@ -1,8 +1,9 @@
+import { tr } from '../ui/i18n.js';
 import * as THREE from 'three';
 import { bootCompile } from '../render/BootCompile.js';
 import { requestForegroundDetail } from '../render/ForegroundDetail.js';
 import { Renderer } from '../render/Renderer.js';
-import { assembleRoster, prepareFrame, prepareLoadout, prepareRoster, prepareStreamedProps, viewShadowCasters, waitForUploads } from '../render/PrepareFrame.js';
+import { assembleRoster, prepareFrame, prepareLoadout, prepareRoster, prepareSpawnView, prepareStreamedProps, viewShadowCasters, waitForUploads } from '../render/PrepareFrame.js';
 import { Effects } from '../render/Effects.js';
 import { flashProfile } from '../render/FlashBurst.js';
 import { Perf } from '../render/Perf.js';
@@ -39,6 +40,7 @@ import { AimRecoil } from './weapons/Recoil.js';
 
 const SAMPLE_SETS = ['m4a1', 'ak74', 'scarl', 'mp5a5', 'vss', 'awm', 'm24', 'p226', 'm1911', 'shotgun'];
 const SLOT_ACTIONS = ['slot1', 'slot2'];
+const SLOT_AND_RELOAD = [...SLOT_ACTIONS, 'reload'];
 const STATIC_MENU_PAGES = new Set(['settings', 'controls', 'gunsmith', 'credits']);
 
 export class Game {
@@ -306,6 +308,7 @@ export class Game {
     if (!f) return;
     this.lightPool?.setActive(f.lights ?? 6);
     this.viewmodel?.applyFeatures?.(f);
+    this.ambience?.prepareFlyover?.();
     // Paused matches skip the viewmodel update. A Low-to-Medium switch can
     // otherwise build the body and its geometry on the first resumed frame.
     if (this.started && this.paused && !this._benchRunning && this.match?.state === 'live') {
@@ -366,6 +369,7 @@ export class Game {
     // Editing the spare alone needn't interrupt an action on the live primary.
     this.currentWeapon = this.inventory[0];
     if (this.viewmodel.rig?.weapon !== this.currentWeapon || this.viewmodel.holstering) {
+      if (this.input) this.input.returnAction = this.input.drawReload = null;
       if (this.viewmodel.reloading) this.viewmodel.endReload();
       this.viewmodel.setWeapon(this.currentWeapon);
       this.currentWeapon.equip();
@@ -539,7 +543,15 @@ export class Game {
         ? steps => assembleRoster(this, steps, signal, deadline) : undefined;
       const upload = () => {
         check();
-        return prepareRoster(this, signal, deadline);
+        const ready = prepareRoster(this, signal, deadline);
+        if (!schedule || !this.bots.length || !this.fpcam?.update) return ready;
+        // The small driver preview uses the bind pose. Only position actors
+        // after it has finished, before publishing the roster to live play.
+        const spawn = () => {
+          check();
+          return prepareSpawnView(this, signal, deadline);
+        };
+        return ready ? ready.then(spawn) : spawn();
       };
       const uploads = watchPreparation(this, 'rosterSetup', () => {
         const pending = this.match.start(modeKey, schedule);
@@ -588,6 +600,7 @@ export class Game {
     this.input.resetSprintTaps?.();
     this.input.inspectWeapon = null;
     this.input.returnAction = null;
+    this.input.drawReload = null;
     this.hud.prompt('');
     this.aimRecoil.reset();
     if (this.mode.range) this.mode.range.minHalfWidth = sp.minHalfWidth;
@@ -910,6 +923,7 @@ export class Game {
   switchSlot(i) {
     if (!this.inventory[i] || !this.player.alive) return;
     if (i !== this.slot) this.input.returnAction = this.input.inspectWeapon = null;
+    if (this.input.drawReload !== this.inventory[i]) this.input.drawReload = null;
     if (this.viewmodel.holstering) {
       this.viewmodel.reverseHolster(i === this.slot);
       return;
@@ -919,9 +933,21 @@ export class Game {
     this.currentWeapon.cancelReload();
     if (this.currentWeapon.state === 'reload') this.currentWeapon._setState('idle');
     // Holster (lower-out) first, then swap; the new weapon's equip plays the draw.
-    this.currentWeapon._setState('equip', 1); // no firing / ADS while lowering
-    this.viewmodel.holster((cancelled) => {
-      if (cancelled) { this.currentWeapon._setState('idle'); return; }
+    const outgoing = this.currentWeapon;
+    const drawTime = outgoing.state === 'equip' ? outgoing.stateTime : null;
+    // The animation owns completion. Repeated reversals can last over a second.
+    outgoing._setState('equip', Infinity);
+    this.viewmodel.holster(this.inventory[i], (cancelled) => {
+      if (cancelled) {
+        // A rapid reversal can finish while the original draw is still
+        // playing. The visual draw kept advancing throughout the reversal.
+        if (drawTime != null && drawTime + outgoing.stateTime < outgoing.stats.equip) {
+          outgoing.stateTime += drawTime;
+          outgoing.stateDur = outgoing.stats.equip;
+          if (this.input.returnAction === 'reload') this.input.drawReload = outgoing;
+        } else outgoing._setState('idle');
+        return;
+      }
       this.slot = i;
       this.currentWeapon = this.inventory[i];
       this.viewmodel.setWeapon(this.currentWeapon);
@@ -937,10 +963,11 @@ export class Game {
     const inp = this.input, p = this.player, s = this.settings;
     const timing = this.perf?.timing;
     const live = !this.paused && this.started;
-    const m = inp.consumeMouse();
+    const m = inp.consumeMouse(dt);
     if (!live || !p.alive) {
       inp.sprintTap = false;
       inp.returnAction = null;
+      inp.drawReload = null;
     }
     // Focus loss releases held keys without a deliberate throw, even across a quick relock.
     if (inp.wasCleared && this.cook != null) {
@@ -1039,6 +1066,7 @@ export class Game {
         else if (pressed) inp.sprintTap = true;
         // Movement command.
         const cmd = {
+          taps: inp.movementTaps?.(),
           moveX: (inp.is('right') ? 1 : 0) - (inp.is('left') ? 1 : 0),
           moveY: (inp.is('forward') ? 1 : 0) - (inp.is('back') ? 1 : 0),
           sprint: inp.is('sprint') && !pressed && !firing && !inp.sprintTap && !(w.stats.overlay && w.adsT > 0.5),
@@ -1063,16 +1091,31 @@ export class Game {
 
         // Weapon actions.
         // Resolve the final request before a transient switch can cancel another action.
-        const slot = m.wheel ? 1 - this.slot : inp.lastPressedIndex(SLOT_ACTIONS);
+        const wheelSlot = m.wheel ? 1 - this.slot : -1;
+        const slot = inp.lastPressedIndex(SLOT_ACTIONS, wheelSlot);
+        const reloadLast = reload && (slot === -1 || inp.lastPressedIndex(SLOT_AND_RELOAD, wheelSlot) === SLOT_ACTIONS.length);
         if (slot !== -1) this.switchSlot(slot);
-        if (this.viewmodel.returningToSlot && !p.mantle && (clicked || reload)) {
+        if (this.viewmodel.returningToSlot && !p.mantle && (clicked || reloadLast)) {
           inp.returnAction = clicked ? 'fire' : 'reload';
         }
         if (inp.justPressed('fireMode')) w.cycleMode();
         const interrupt = inp.justPressed('melee') || inp.justPressed('grenade') || this.cook != null;
+        // Bind a tap during lowering/drawing to that exact destination.
+        // If both keys landed in one long frame, their order still matters.
+        if (inp.drawReload || reloadLast) {
+          const target = this.viewmodel.incomingWeapon ?? w;
+          if (interrupt || pressed || firing || p.mantle || inp.justPressed('inspect')) {
+            inp.drawReload = null;
+          } else if (reloadLast && w.state === 'equip' && !this.viewmodel.returningToSlot) {
+            inp.drawReload = target;
+          } else if (inp.drawReload !== target) inp.drawReload = null;
+        }
+        const drawReady = inp.drawReload === w && !this.viewmodel.holstering &&
+          (w.state === 'idle' || (w.state === 'equip' && w.stateTime + dt >= w.stateDur));
+        if (drawReady) inp.drawReload = null;
         if (interrupt) w.cancelInspect();
         if (inp.inspectWeapon) {
-          if (inp.inspectWeapon !== w || interrupt || pressed || firing || reload || pending ||
+          if (inp.inspectWeapon !== w || interrupt || pressed || firing || reload || pending || drawReady ||
               cmd.aim || p.sprinting || p.mantle || this.viewmodel.holstering) inp.inspectWeapon = null;
           else if (w.state === 'idle' && !w.burstLeft) {
             inp.inspectWeapon = null;
@@ -1101,7 +1144,7 @@ export class Game {
             this.viewmodel.releaseThrow();
             this.hud.prompt('');
           } else if (this.cook > 0.18) {
-            this.hud.prompt(`<span class="cook ${left < 1.2 ? 'hot' : ''}"><i style="--p:${((left / Game.FUSE) * 100).toFixed(0)}%"></i>COOKING ${left.toFixed(1)}s</span>`);
+            this.hud.prompt(`<span class="cook ${left < 1.2 ? 'hot' : ''}"><i style="--p:${((left / Game.FUSE) * 100).toFixed(0)}%"></i>${tr('COOKING')} ${left.toFixed(1)}s</span>`);
           }
         }
         if (inp.pressed.has('Mouse1') && w.stats.variable) w.toggleZoom();
@@ -1110,7 +1153,8 @@ export class Game {
         const winput = {
           fire: firing, firePressed: pressed || (releaseTap && !p.mantle && w.state === 'idle'),
           fireReleased: inp.justReleased('fire'), aim: cmd.aim && !p.mantle,
-          sprinting: p.sprinting || !!p.mantle, reloadPressed: reload || pending === 'reload', mantling: !!p.mantle,
+          sprinting: p.sprinting || !!p.mantle, mantling: !!p.mantle,
+          reloadPressed: drawReady || (w.state !== 'equip' && (reload || pending === 'reload')),
           canFire: !p.mantle && p.spawnProtect <= 1.3,
           crouched: p.crouching && !p.sliding, moveF: Math.hypot(p.velocity.x, p.velocity.z) / 4.6, airborne: !p.grounded,
         };
@@ -1197,13 +1241,16 @@ export class Game {
     // QA harness hook: skip GPU work on frames that are only advancing the simulation.
     this.adaptive?.update(live);
     timing?.render();
-    // Home animates at 15 Hz on hardware. On software the same still
-    // backdrop works behind all DOM-only pages, including the loadout editor.
+    // The static menu pages are DOM-only. Reuse the last successful 3D frame
+    // until a resize, settings change or capture. Leave live play untouched.
+    const economical = s.renderBudget === 'auto' || s.renderBudget === 'lean';
+    const still = this.renderer.gpuInfo?.software || this.renderer.features?.lean ||
+      (economical && STATIC_MENU_PAGES.has(this.menu?.page));
     const backdrop = lobby && window.__qaFixedDt == null && !window.__qaSkipRender &&
-      (this.menu.page === 'home' || (this.renderer.gpuInfo?.software && STATIC_MENU_PAGES.has(this.menu.page)));
+      (this.menu.page === 'home' || (still && STATIC_MENU_PAGES.has(this.menu.page)));
     if (backdrop && dt > 0 && this._homeSize && this._homeSize === this.renderer.internalSize && !this.perf?._waiters?.length) {
       dt = Math.min(0.1, this.time - this._homeTime);
-      if (this.renderer.gpuInfo?.software || dt + 1e-6 < 1 / 15) {
+      if (still || dt + 1e-6 < 1 / 15) {
         inp.endFrame();
         return;
       }

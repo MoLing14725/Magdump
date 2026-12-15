@@ -24,9 +24,9 @@ export function takeRetry() {
 }
 
 export function useLowOnce(s) {
-  const { quality, qualityAuto, upscaling, upscalingAuto, adaptiveLevel } = s;
-  usual.set(s, { quality, qualityAuto, upscaling, upscalingAuto, adaptiveLevel });
-  return Object.assign(s, { quality: 0, qualityAuto: false, upscaling: 'performance', upscalingAuto: true, adaptiveLevel: 0 });
+  const { quality, qualityAuto, upscaling, upscalingAuto, adaptiveLevel, renderBudget } = s;
+  usual.set(s, { quality, qualityAuto, upscaling, upscalingAuto, adaptiveLevel, renderBudget });
+  return Object.assign(s, { quality: 0, qualityAuto: false, renderBudget: 'lean', upscaling: 'performance', upscalingAuto: true, adaptiveLevel: 0 });
 }
 
 export function temporaryGraphics(s) { return usual.has(s); }

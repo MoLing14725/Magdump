@@ -79,6 +79,7 @@ export async function inputFixture(ids) {
   const move = (movementX, movementY = 0) => keyboard.dispatchEvent(
     Object.assign(new Event('mousemove'), { movementX, movementY }));
   const blur = () => keyboard.dispatchEvent(new Event('blur'));
+  const wheel = (deltaY) => keyboard.dispatchEvent(Object.assign(new Event('wheel'), { deltaY }));
   function equip(slot = 0) {
     input.clear();
     p.spawn(new THREE.Vector3(0, 0.03, 0), 0);
@@ -88,5 +89,5 @@ export async function inputFixture(ids) {
     w.refill(); w.equip();
     return w;
   }
-  return { g, input, p, camera, events, equip, key, tap, mouse, move, blur, lock };
+  return { g, input, p, camera, events, equip, key, tap, mouse, move, wheel, blur, lock };
 }

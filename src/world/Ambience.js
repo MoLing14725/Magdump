@@ -44,8 +44,7 @@ export class Ambience {
       A.texture('ambience/vfx/flame03_16x4.webp', true, false),
       this.fires.load(),
     ]);
-    // The UH-60 streams in after boot (first flyover is ≥18 s in); the primitive heli covers until then.
-    setTimeout(() => this.flyover.load(A).catch((e) => console.warn('heli model', e)), 0);
+    this.prepareFlyover();
     // Photoreal pre-rendered flipbooks (Unity Labs, CC0) replace the procedural puffs when available.
     if (wisp) { this.fires.smoke.setAtlas(wisp, 8, true); this.battle.smoke.setAtlas(wisp, 8, true); }
     if (flame) this.fires.setFlameFlipbook(flame);
@@ -60,6 +59,14 @@ export class Ambience {
     const mats = this.game.level?.mats ?? this.game.materials;
     if (!m || !mats) return;
     for (const x of Array.isArray(m) ? m : [m]) { mats.applyUnify?.(x); }
+  }
+
+  // The decorative aircraft is optional. A later settings change can
+  // request it once without rebuilding the scene or interrupting a voice.
+  prepareFlyover() {
+    if (this.game.renderer?.features?.lean || this.flyoverRequested) return;
+    this.flyoverRequested = true;
+    setTimeout(() => this.flyover.load(this.game.assets).catch(e => console.warn('heli model', e)), 0);
   }
 
   _updateLight() {
@@ -90,7 +97,7 @@ export class Ambience {
   }
 
   _ctx(dt) {
-    const q = this.game.settings?.quality ?? this.quality;
+    const q = this.game.renderer?.features?.lean ? 0 : this.game.settings?.quality ?? this.quality;
     return { dt, wind: this.wind, camera: this.camera, light: this.light, particleScale: [0.4, 0.65, 1, 1.25][q] ?? 1 };
   }
 
@@ -111,7 +118,7 @@ export class Ambience {
     this._fDt = (this._fDt ?? 0) + dt;
     if (this._fireHot() || this._frame % 3 === 0) { this.fires.update(this._fDt, this._ctx(this._fDt)); this._fDt = 0; }
     this.weather.update(dt, ctx);
-    this.flyover.update(dt, ctx);
+    if (!this.game.renderer?.features?.lean || this.flyover.active) this.flyover.update(dt, ctx);
     const cam = this.camera.position;
     const nf = this.fires.nearest(cam);
     this.audio.update(dt, {

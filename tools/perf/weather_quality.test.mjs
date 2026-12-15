@@ -107,3 +107,17 @@ test('software weather draws the same ordered quads and seeds across every prese
     }
   }
 });
+
+test('lean limits rain and stops invisible debris draws, restoring the same buffers on exit', () => {
+  const f = fixture(2);
+  const w = f.weather;
+  w.game.renderer = { features: { lean: true } };
+  w.update(1 / 60, f.ctx);
+  assert.equal(w.rain.geometry.instanceCount, 250);
+  for (const mesh of [w.motes,w.embers,w.splashes]) {
+    assert.equal(mesh.geometry.instanceCount, 0);
+    assert.equal(mesh.visible, false);
+  }
+  w.game.renderer.features.lean = false;
+  f.change(2);
+});

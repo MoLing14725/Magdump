@@ -52,6 +52,7 @@ const WALKABLE_NORMAL_Y = Math.cos(50 * DEG);
 const highWall = (hit, feet, R) => Math.abs(hit.normal1.y) < 0.001
   && hit.witness1.y > feet + MOVE.stepHeight && hit.collider?.shapeType() === R.ShapeType.Cuboid;
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
+const _wishTap = new THREE.Vector3();
 const _uf = new THREE.Vector3(), _ur = new THREE.Vector3(), _wish = new THREE.Vector3(), _vh = new THREE.Vector3(), _eye = new THREE.Vector3(), _ld = new THREE.Vector3(), _sl = new THREE.Vector3(), _sa = new THREE.Vector3(), _GRAV = new THREE.Vector3(0, -MOVE.gravity, 0);
 
 export class Player {
@@ -320,6 +321,7 @@ export class Player {
     if (this.mantle) { this._updateMantle(dt); return; }
 
     const fwd = this.forward(_uf), right = this.right(_ur);
+    const taps = cmd.taps;
     const wish = _wish.set(0, 0, 0)
       .addScaledVector(fwd, cmd.moveY)
       .addScaledVector(right, cmd.moveX);
@@ -420,7 +422,8 @@ export class Player {
         this._updateSlide(dt, vh);
       } else {
         // Keep low-speed input (e.g. crouched aim) above the friction floor.
-        const stopSpeed = wish.lengthSq() > 0 ? Math.min(MOVE.stopSpeed, maxSpeed) : MOVE.stopSpeed;
+        const movingStop = Math.min(MOVE.stopSpeed, maxSpeed);
+        let stopSpeed = wish.lengthSq() > 0 ? movingStop : MOVE.stopSpeed;
         // A long frame must not spend its entire duration at the final speed.
         // Integrate ground motion at most six times (100 ms at 60 Hz), then
         // sweep the capsule once over the combined horizontal displacement.
@@ -428,6 +431,15 @@ export class Player {
         dx = dz = 0;
         for (let i = 0; i < steps; i++) {
           const h = i === steps - 1 ? dt - i * GROUND_TICK : GROUND_TICK;
+          if (taps) {
+            // Replay only the pressed portion, at the existing 60 Hz ground
+            // tick resolution, keeping one collision sweep per frame.
+            const elapsed = i * GROUND_TICK + 1e-8;
+            const x = Math.abs(taps.x) > elapsed ? Math.sign(taps.x) : cmd.moveX;
+            const y = Math.abs(taps.y) > elapsed ? Math.sign(taps.y) : cmd.moveY;
+            wish.copy(fwd).multiplyScalar(y).addScaledVector(right, x);
+            stopSpeed = x || y ? movingStop : MOVE.stopSpeed;
+          }
           this._friction(vh, MOVE.groundFriction, stopSpeed, h);
           this._accelerate(vh, wish, maxSpeed, MOVE.groundAccel, h);
           dx += vh.x * h;
@@ -437,7 +449,14 @@ export class Player {
     } else {
       // Air: limited wish speed but normal accel lets players adjust trajectory slightly.
       const wishSpeed = Math.min(maxSpeed, MOVE.airWishCap);
-      this._accelerate(vh, wish, wishSpeed, MOVE.airAccel * 8, dt, maxSpeed);
+      if (taps) {
+        const x = taps.x ? Math.sign(taps.x) : cmd.moveX;
+        const y = taps.y ? Math.sign(taps.y) : cmd.moveY;
+        const held = Math.min(dt, Math.max(Math.abs(taps.x), Math.abs(taps.y)));
+        this._accelerate(vh, _wishTap.copy(fwd).multiplyScalar(y).addScaledVector(right, x),
+          wishSpeed, MOVE.airAccel * 8, held, maxSpeed);
+        this._accelerate(vh, wish, wishSpeed, MOVE.airAccel * 8, dt - held, maxSpeed);
+      } else this._accelerate(vh, wish, wishSpeed, MOVE.airAccel * 8, dt, maxSpeed);
     }
     this.velocity.x = vh.x; this.velocity.z = vh.z;
     // Gravity in two half-steps around the move (exact parabola => true 1.05 m jump at any frame rate).

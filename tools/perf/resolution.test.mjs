@@ -520,3 +520,75 @@ for (const qualityAuto of [true, false]) test(`${qualityAuto ? 'Auto' : 'Manual'
   assert.ok(r.aoPass.enabled);
   assert.equal(release.mock.callCount(), 1);
 });
+
+test('auto output caps bound world and final passes on high DPI, with reversible full quality', () => {
+  const {engine: r, writes} = fixture({ renderBudget: 'full', quality: 2 }, 3840, 1906);
+  devicePixelRatio = 1;
+  r.resize();
+  assert.deepEqual([r.outputSize.w, r.outputSize.h], [3840, 1906]);
+  assert.deepEqual([r.internalSize.w, r.internalSize.h], [2957, 1468]);
+  const aspect = r.camera.aspect;
+  for (const [quality, width] of [[2, 2560], [1, 1920], [0, 1600], [3, 3840]]) {
+    Object.assign(r.settings, { renderBudget: 'auto', quality });
+    r.applySettings();
+    assert.equal(r.outputSize.w, width);
+    assert.equal(r.fsrPass.outW, width);
+    assert.equal(r.camera.aspect, aspect);
+    assert.equal(r.viewCamera.aspect, aspect);
+    const count = writes.length;
+    r.resize();
+    assert.equal(writes.length, count);
+  }
+  Object.assign(r.settings, { quality: 2, renderBudget: 'lean' });
+  r.applySettings();
+  assert.equal(r.outputSize.w, 1600);
+  assert.equal(r.features.lean, true);
+  assert.equal(r.hdrPass.enabled, false);
+  assert.equal(r.aoPass.enabled, false);
+  assert.equal(r.aaPass.enabled, false);
+  assert.equal(r.features.vmShadow, 0);
+  assert.equal(r.features.probe, 0);
+  assert.ok(r.features.particles && r.features.fog && r.features.shadow);
+  assert.ok(r.worldPass.needsDepthBlit && r.viewPass.enabled);
+  assert.equal(r.viewPass.depth, r.composer.depthRenderTarget.depthTexture);
+  assert.ok(r.fsrPass.renderToScreen);
+  r.settings.renderBudget = 'full';
+  r.applySettings();
+  assert.equal(r.outputSize.w, 3840);
+  assert.ok(r.hdrPass.enabled && r.aaPass.enabled && r.aoPass.enabled);
+  assert.equal(r.settings.quality, 2);
+  assert.equal(r.features.probe, 2);
+});
+
+test('lean respects aspect in portrait, square, small and native-resolution views', () => {
+  const {engine: r} = fixture({ renderBudget: 'lean', upscaling: 'off', dynamicRes: false });
+  devicePixelRatio = 1;
+  for (const [w, h] of [[2160,3840],[2560,2560],[960,540],[1,1]]) {
+    innerWidth = w; innerHeight = h;
+    r.resize();
+    assert.equal(r.camera.aspect, w/h);
+    assert.ok(r.outputSize.w * r.outputSize.h <= 1600 * 900);
+    assert.ok(Math.max(r.outputSize.w, r.outputSize.h) <= 1600);
+    assert.equal(r.fsrPass.enabled, false);
+    assert.equal(r.sharpenPass.renderToScreen, true);
+    if (w <= 960) assert.deepEqual([r.outputSize.w,r.outputSize.h], [w,h]);
+  }
+});
+
+test('two short hitches inside an otherwise fast window lower internal resolution only', t => {
+  let now = 1;
+  t.mock.method(performance, 'now', () => now);
+  for (const n of [1,2]) {
+    const { engine: r, writes } = fixture({ renderBudget: 'auto' });
+    const initial = writes.length;
+    r._updateDynRes();
+    for (let i = 0; i < 43; i++) {
+      now += i < n ? 55 : 16;
+      r._updateDynRes();
+    }
+    assert.equal(r.dynScale, n === 1 ? 1 : .92);
+    assert.equal(writes.length, initial);
+    for (let i = 0; i < 500; i++) { now += 16; r._updateDynRes(); }
+    assert.equal(r.dynScale, 1);
+  }
+});
