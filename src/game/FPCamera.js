@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Spring, Spring3, damp, DEG, noise1, clamp, lerp, smoothstep } from '../core/MathUtil.js';
 import { MOVE } from './Player.js';
+import { OVERLAY_FULL, scopeFrameScale } from '../render/Zoom.js';
 import { sampleCurve, CAM_CURVES } from './CamCurves.js';
 
 /**
@@ -137,7 +138,7 @@ export class FPCamera {
     return base;
   }
 
-  update(dt, player, weapon, minHalfWidth, lobby = false) {
+  update(dt, player, weapon, minHalfWidth, lobby = false, aim) {
     this.time += dt;
     const s = this.settings;
     const kick = this.kick.update(dt);
@@ -192,11 +193,27 @@ export class FPCamera {
     );
     this.camera.quaternion.setFromEuler(this.euler);
 
-    // FOV: sprint widens, ADS zooms. zoom = optic magnification.
+    // The displayed power describes the image inside its original frame.
     let hfov = s.fov;
     if (player.sprinting) hfov += player.tacSprint ? 8 : 5;
     if (player.sliding) hfov += 4;
-    const z = weapon && !lobby ? 1 + (weapon.zoom() - 1) * (weapon.adsT ?? 0) : 1;
+    const ads = lobby ? 0 : weapon?.adsT ?? 0;
+    const power = ads ? weapon.zoom() : 1;
+    let z = 1 + (power - 1) * ads;
+    const insetSlope = aim?.overlay ? aim.insetSlope : 0;
+    const reframing = ads > 0 && (aim?.framed || insetSlope > 0);
+    if (reframing) {
+      // A visible 3D frame remains the original size. Only an enlarged
+      // full-screen mask needs compensation for the change in diameter.
+      // A very narrow window should never turn magnification into zoom-out.
+      const viewFov = s.viewmodelFov - (weapon.vmAdsFovDrop ?? 10);
+      const scale = insetSlope ? scopeFrameScale(insetSlope, viewFov, this.camera.aspect) : 1;
+      const t = smoothstep(Math.min(1, ads / OVERLAY_FULL));
+      z = Math.pow(Math.max(1, power * scale), t);
+    }
+    // The frame already follows an eased curve. Keep only a short filter
+    // for reversals so the view doesn't keep growing after the animation.
+    const response = reframing ? 48 : 18;
     // A slider edit or resize changes the base projection, not the amount
     // of zoom in progress. Preserve that ratio through the next update.
     const base = this.resizeWorld(minHalfWidth);
@@ -211,12 +228,13 @@ export class FPCamera {
       // through the same angle during sprint and partial zoom.
       const scale = Math.tan(this.hipFov * DEG / 2) / Math.tan(base * DEG / 2);
       const current = 2 * Math.atan(Math.tan(this.fovCurrent * DEG / 2) / scale) / DEG;
-      const next = damp(current, targetFov, 18, dt);
+      const next = damp(current, targetFov, response, dt);
       this.fovCurrent = 2 * Math.atan(Math.tan(next * DEG / 2) * scale) / DEG;
     } else {
-      this.fovCurrent = damp(this.fovCurrent, targetFov, 18, dt);
+      this.fovCurrent = damp(this.fovCurrent, targetFov, response, dt);
     }
-    const fov = Math.abs(this.camera.fov - this.fovCurrent) > 0.01 ? this.fovCurrent : this.camera.fov;
+    const tolerance = Math.min(0.01, this.fovCurrent * 0.0005);
+    const fov = Math.abs(this.camera.fov - this.fovCurrent) > tolerance ? this.fovCurrent : this.camera.fov;
     // Sweep a sphere enclosing all four near-plane corners, including during
     // lean and roll. Only shorten the near distance if it cannot fit inside the capsule.
     const halfY = Math.tan(fov * DEG / 2) / this.camera.zoom;

@@ -19,6 +19,7 @@ function overlay() {
     },
   });
   const scope = { style: track('scope'), classList: { toggle(name, on) {
+    if (name === 'ready') { scope.ready = on; return; }
     assert.equal(name, 'on');
     scope.visible = on;
     writes.push('visible');
@@ -29,6 +30,28 @@ function overlay() {
   const update = () => { hud._updateScope(); return scope.visible ? Number(scope.style.opacity) : 0; };
   return { el, game, update, writes };
 }
+
+test('pre-layout is invisible and leaves no layer after interruption or reversal', () => {
+  const { el, game, update, writes } = overlay();
+  const at = t => { game.currentWeapon.adsT = t; update(); };
+  at(.2);
+  assert.equal(el.scope.ready, true);
+  assert.equal(el.scope.style.opacity, '0.000');
+  assert.equal(el.scopeZoom.textContent, '8×');
+  writes.length = 0;
+  at(.6);
+  assert.deepEqual(writes, []);
+  at(.9);
+  assert.ok(Number(el.scope.style.opacity) > 0);
+  at(.45);
+  assert.equal(el.scope.style.opacity, '0.000');
+  at(0);
+  assert.equal(el.scope.ready, false);
+  at(.3);
+  game.player.alive = false;
+  update();
+  assert.equal(el.scope.ready, false);
+});
 
 test('zoom follows the model transition in either direction and clears on interruption', () => {
   const { game, update } = overlay();

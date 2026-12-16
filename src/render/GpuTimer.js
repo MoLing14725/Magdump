@@ -117,10 +117,13 @@ export class FrameGpuSamples {
   clear() {
     this.interrupt();
     this.count = this.sum = this.peak = this.disjoint = this.tick = 0;
+    this.peakFrame = this.queryFrame = null;
+    this.firstShotFrame = this.firstShotMs = null;
+    this.firstScopeFrame = this.firstScopeMs = null;
     this.requested = false;
   }
 
-  begin(requested) {
+  begin(requested, targetFrame = null, action = 'shot') {
     const timer = this.timer;
     if (!requested || !timer?.available || timer.enabled || this.failed) {
       if (this.query) this.interrupt();
@@ -128,7 +131,14 @@ export class FrameGpuSamples {
     }
     this.requested = true;
     const { gl, ext } = timer;
-    this.tick++;
+    const targeted = targetFrame != null;
+    if (targeted) {
+      if (action === 'scope') this.firstScopeFrame = targetFrame;
+      else this.firstShotFrame = targetFrame;
+      // Reuse a periodic sample already in progress. Never wait for a
+      // previous frame's result or let the extra sample shift the cadence.
+      if (this.active || this.pending) return;
+    } else this.tick++;
     try {
       if (this.pending && this.tick % 8 === 0) {
         if (!gl.getQueryParameter(this.query, gl.QUERY_RESULT_AVAILABLE)) return;
@@ -138,15 +148,26 @@ export class FrameGpuSamples {
           if (Number.isFinite(ms) && ms >= 0) {
             this.count++;
             this.sum += ms;
-            this.peak = Math.max(this.peak, ms);
+            if (this.firstShotFrame != null && this.queryFrame === this.firstShotFrame) {
+              this.firstShotMs = +ms.toFixed(2);
+            }
+            if (this.firstScopeFrame != null && this.queryFrame === this.firstScopeFrame) {
+              this.firstScopeMs = +ms.toFixed(2);
+            }
+            if (this.count === 1 || ms > this.peak) {
+              this.peak = ms;
+              this.peakFrame = this.queryFrame;
+            }
           }
         }
         this.pending = false;
       }
-      if (this.pending || this.tick % 30 !== 1) return;
+      if (this.pending || (!targeted && this.tick % 30 !== 1)) return;
       this.query ??= gl.createQuery();
       if (!this.query) return;
-      gl.getParameter(ext.GPU_DISJOINT_EXT); // Clear any pre-sample reset.
+      // Avoid an extra synchronous driver query on the first action. A
+      // prior reset may discard this one sample when polling later.
+      if (!targeted) gl.getParameter(ext.GPU_DISJOINT_EXT);
       gl.beginQuery(ext.TIME_ELAPSED_EXT, this.query);
       this.active = true;
     } catch {
@@ -155,11 +176,12 @@ export class FrameGpuSamples {
     }
   }
 
-  end() {
+  end(frame = null) {
     if (!this.active) return;
     this.active = false;
     try {
       this.timer.gl.endQuery(this.timer.ext.TIME_ELAPSED_EXT);
+      this.queryFrame = frame;
       this.pending = true;
     } catch { this.failed = true; }
   }
@@ -177,6 +199,7 @@ export class FrameGpuSamples {
     return {
       available: !!this.timer?.available && !this.failed, requested: this.requested,
       samples: this.count, disjoint: this.disjoint,
+      peakFrame: this.peakFrame, firstShotMs: this.firstShotMs, firstScopeMs: this.firstScopeMs,
       meanMs: this.count ? +(this.sum / this.count).toFixed(2) : null,
       peakMs: this.count ? +this.peak.toFixed(2) : null,
     };

@@ -4,6 +4,7 @@
   "w": 478,
   "h": 269,
   "bootSettings": {
+    "scopeMode": "pip",
     "quality": 0,
     "qualityAuto": false,
     "adaptiveQuality": false,

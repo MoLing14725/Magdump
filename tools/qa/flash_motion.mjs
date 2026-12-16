@@ -32,6 +32,8 @@ for (const map of [atlas, strip]) {
 }
 
 const { g, equip, mouse } = await inputFixture(['m4', 'vss', 'scar', 'awm', 'ak']);
+// Keep the magnified material visible for the glass reflection checks below.
+g.settings.scopeMode = 'pip';
 const view = g.viewmodel, burst = view.flash;
 equip();
 for (let i = 0; i < 90; i++) g.update(1 / 60);

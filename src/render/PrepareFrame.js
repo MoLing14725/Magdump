@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { bootCompile } from './BootCompile.js';
 import { pendingOriginalMaps } from './BotTextures.js';
+import { particleGeometry } from './ParticleGeometry.js';
 import { watchPreparation } from './FrameStalls.js';
 
 // Poll the fence without blocking the loading UI. Give up after the
@@ -88,6 +89,9 @@ export async function prepareFrame(game, keys) {
   // A material-only compile skips postprocessing and depth passes. Draw
   // once before a scope or probe can sample the global shadow map.
   view.render(0);
+  // Hidden cards and draws with zero instances never reach the GPU driver.
+  // Submit representative draws before the existing nonblocking boot fence.
+  if (current() && game.effects && viewmodel.flash) drawFirstEffects(game);
   // A linked program still pays first-draw driver costs on SwiftShader.
   // Prime just the lower body in the bind pose before the existing fence.
   // This also covers Range, which never requests a bot roster.
@@ -238,6 +242,17 @@ function collectTextures(root, textures) {
 // Forget disposed programs without retaining old materials or rigs.
 const waiting = new WeakSet();
 
+// Only the picture-in-picture path samples a separate world image. Reserve
+// its shared color and depth buffers before play, even after a menu edit.
+function prepareScopeTarget(r, vm) {
+  for (const rig of vm.rigs.values()) {
+    if (!rig.aim?.lens) continue;
+    if (vm.sizeScopeTarget() <= 0) return;
+    r.initRenderTarget(vm.scopeRT);
+    return rig.aim.lens;
+  }
+}
+
 // Compile selected view materials while the menu is idle. An edit can
 // replace both roots, and an optic can own a mesh on the view camera.
 export async function prepareLoadout(game) {
@@ -259,6 +274,7 @@ export async function prepareLoadout(game) {
   };
   watchPreparation(game, 'loadoutCompile', () => {
     try {
+      prepareScopeTarget(r, vm);
       r.setRenderTarget(view.composer.inputBuffer);
       for (const cast of (vm.vmShadowOn ?? shadows) ? [shadows, !shadows] : [false]) {
         vm.vmSun.castShadow = cast;
@@ -346,12 +362,96 @@ function needsActorPreview(view) {
   return view.gpuInfo?.software && (preset === 'Low' || preset === 'Medium');
 }
 
-function actorPreview(view) {
+function previewTarget(view) {
   const { type, format, colorSpace } = view.composer.inputBuffer.texture;
+  return new THREE.WebGLRenderTarget(24, 24, { type, format, colorSpace });
+}
+
+// Use the same shader variants, vertex formats and blend states as live
+// rendering. No gameplay update, sound, particles or input are simulated.
+export function drawFirstEffects({ renderer: view, effects: fx, viewmodel: vm }) {
+  const { flash } = vm;
+  const r = view.renderer, sm = r.shadowMap, epoch = r.info;
+  const target = r.getRenderTarget(), face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel();
+  const auto = sm.autoUpdate, needs = sm.needsUpdate;
+  const rt = previewTarget(view), camera = new THREE.PerspectiveCamera(60, 1, 0.05, 4);
+  camera.position.z = 1;
+  const preview = source => {
+    const scene = new THREE.Scene();
+    scene.matrixWorldAutoUpdate = false;
+    scene.fog = source.fog;
+    scene.environment = source.environment;
+    source.traverseVisible(o => { if (o.isLight) scene.children.push(o); });
+    return scene;
+  };
+  const world = preview(view.scene), foreground = preview(view.viewScene);
+  const instances = [fx.shells.mesh, fx.tracerMesh, fx.decals.concrete.mesh, fx.decals.blood.mesh]
+    .filter(mesh => mesh.count === 0);
+  // Borrow the empty pools' identity slots without touching their matrices,
+  // ring cursors or upload ranges. Particle data stays in two scratch buffers.
+  const billboard = particleGeometry(1, false), stretched = particleGeometry(1, true);
+  try {
+    for (const mesh of instances) {
+      mesh.count = 1;
+      world.children.push(mesh);
+    }
+    for (const geo of [billboard, stretched]) {
+      geo.instanceCount = 1;
+      geo.attributes.iMisc.setX(0, 0.5);
+      geo.attributes.iCol.setXYZW(0, 1, 1, 1, 1);
+    }
+    for (const pool of [fx.flashes, fx.dust, fx.sparks]) {
+      const card = new THREE.Mesh(pool === fx.sparks ? stretched : billboard, pool.mat);
+      card.frustumCulled = false;
+      world.add(card);
+    }
+    for (const layer of [flash.front, flash.side]) {
+      const card = new THREE.Mesh(layer.geometry, layer.material);
+      if (layer === flash.side) card.matrixWorld.makeRotationY(-Math.PI / 2);
+      foreground.add(card);
+    }
+    sm.autoUpdate = sm.needsUpdate = false;
+    const lens = prepareScopeTarget(r, vm);
+    if (lens) {
+      // Exercise sampling on the existing tiny preview. Never present these
+      // pixels or skip the first real world draw from the player's camera.
+      r.setRenderTarget(vm.scopeRT);
+      r.clear();
+      vm._scopeFresh = false;
+      const pane = new THREE.Mesh(lens.geometry, lens.material);
+      const scale = 0.45 / lens.geometry.parameters.radius;
+      pane.matrixWorld.makeScale(scale, scale, 1);
+      foreground.add(pane);
+    }
+    r.setRenderTarget(rt);
+    r.clear();
+    r.render(world, camera);
+    if (r.info !== epoch) return;
+    r.clear();
+    // The idle pose sets fade to zero. Exercise the sampled image branch
+    // here without leaving it visible on the next real frame.
+    const fade = lens?.material.uniforms.fade, previousFade = fade?.value;
+    if (fade) fade.value = 1;
+    try { r.render(foreground, camera); }
+    finally { if (fade) fade.value = previousFade; }
+  } finally {
+    for (const mesh of instances) mesh.count = 0;
+    sm.autoUpdate = auto;
+    sm.needsUpdate = needs;
+    try {
+      if (r.info === epoch) r.setRenderTarget(target, face, mip);
+    } finally {
+      billboard.dispose();
+      stretched.dispose();
+      rt.dispose();
+    }
+  }
+}
+
+function actorPreview(view) {
   const camera = new THREE.PerspectiveCamera(65, 1, 0.05, 10);
   camera.position.set(0, 0.85, 2.5);
-  return { scene: new THREE.Scene(), camera,
-    rt: new THREE.WebGLRenderTarget(24, 24, { type, format, colorSpace }) };
+  return { scene: new THREE.Scene(), camera, rt: previewTarget(view) };
 }
 
 function drawActors(game, preview, roster = true) {

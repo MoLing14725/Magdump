@@ -1,11 +1,12 @@
 // node --test tools/perf/lod_persistence.test.mjs
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { BoxGeometry, PlaneGeometry } from 'three';
 
 // Drive the public LOD paths while controlling idle time and transaction commits.
 async function fixture(t, name, idle = true) {
-  const lod = await import('../../src/render/Lod.js?' + name);
+  const lod = await import('../../src/render/Lod.js' + (name ? '?' + name : ''));
   await lod.lodReady;
   const db = new Map(), tasks = [], writes = [], connections = [];
   const clock = { now: 0, cost: 0, fail: false };
@@ -57,6 +58,80 @@ async function fixture(t, name, idle = true) {
   }
   return { lod, add, run, db, tasks, writes, clock, connections };
 }
+
+for (const idle of [true, false]) {
+  test('Play blocks pending and follow-up cache writes via ' + (idle ? 'idle callback' : 'timer'), async t => {
+    const { lod, add, run, clock, tasks, writes, db } = await fixture(t, 'menu-only-' + idle, idle);
+    let menu = true;
+    const events = [];
+    const timing = { begin(kind) {
+      const op = { kind, start: clock.now };
+      events.push(op);
+      return () => { op.end = clock.now; };
+    } };
+    const save = () => lod.lodCacheSave(() => menu, timing);
+    for (let i = 0; i < 30; i++) add(i);
+    save();
+    menu = false;
+    run(0); // An expired idle task cannot make an exception.
+    save();
+    assert.deepEqual([tasks.length, writes.length, events.length], [0, 0, 0]);
+    menu = true;
+    save();
+    const first = run();
+    menu = false;
+    clock.now += 180;
+    first.commit();
+    assert.equal(db.size, 12);
+    assert.equal(tasks.length, 0, 'a menu transaction must not start another during play');
+    assert.deepEqual(events, [{ kind: 'lodSubmit', start: 0, end: 0 }, { kind: 'lodWrite', start: 0, end: 180 }]);
+    menu = true;
+    save();
+    while (tasks.length) run().commit();
+    assert.equal(db.size, 30);
+    assert.equal(writes.length, 3);
+  });
+}
+
+test('the game saves in the lobby and after a match, including an immediate rematch', async t => {
+  globalThis.window = {};
+  t.after(() => { delete globalThis.window; });
+  const hooks = registerHooks({ load: (url, ctx, next) => url.endsWith('.css')
+    ? { source: '', format: 'module', shortCircuit: true } : next(url, ctx) });
+  const { Game } = await import('../../src/game/Game.js');
+  hooks.deregister();
+  const { add, run, db, tasks, writes } = await fixture(t);
+  const game = Object.assign(Object.create(Game.prototype), {
+    match: { state: 'idle' }, menu: { el: { inert: false } }, started: false, paused: true,
+  });
+  add(1);
+  game.saveMenuCache();
+  game.menu.el.inert = true;
+  run();
+  game.menu.el.inert = false;
+  game.match.state = 'preparing';
+  game.saveMenuCache();
+  game.match.state = 'live';
+  game.started = true;
+  game.saveMenuCache(); // Esc while playing
+  assert.equal(tasks.length + writes.length, 0);
+  game.match.state = 'ended';
+  game.started = false;
+  game.saveMenuCache();
+  const tx = run();
+  add(2);
+  game.match.state = 'preparing';
+  tx.commit();
+  assert.equal(tasks.length, 0);
+  game.match.state = 'idle';
+  game._benchRunning = true;
+  game.saveMenuCache();
+  assert.equal(tasks.length, 0);
+  game._benchRunning = false;
+  game.saveMenuCache();
+  run().commit();
+  assert.equal(db.size, 2);
+});
 
 test('a cold load yields between bounded LOD cache transactions', async t => {
   const { lod, add, run, db, tasks, writes } = await fixture(t, 'cold');

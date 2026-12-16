@@ -62,8 +62,9 @@ async function fitTexture(texture, limit) {
 
 /** Central asset cache + loading progress. */
 export class Assets {
-  constructor(renderer, settings) {
+  constructor(renderer, settings, timing) {
     this.renderer = renderer;
+    this.timing = timing;
     // The initial preset selects source resolution for the lifetime of this asset cache.
     this.textureBudget = textureBudget(settings);
     this.reducedTextures = !!this.textureBudget;
@@ -94,6 +95,7 @@ export class Assets {
 
   async model(key, path) {
     this.total++;
+    const finish = this.timing?.begin('modelLoad', path);
     try {
       const g = await this.gltf.loadAsync(BASE + path);
       const budget = this.textureBudget;
@@ -121,8 +123,10 @@ export class Assets {
       // and intermediate buffers alongside the live meshes and animation tracks.
       delete g.parser;
       this.models[key] = g;
+      finish?.();
       return g;
     } catch (e) {
+      finish?.(false);
       console.error('model failed', path, e);
       return null;
     } finally { this._tick(path); }
@@ -139,6 +143,7 @@ export class Assets {
 
   async _loadTexture(path, srgb, repeat) {
     this.total++;
+    const finish = this.timing?.begin('textureLoad', path);
     try {
       let t;
       if (this.bitmaps) {
@@ -157,8 +162,10 @@ export class Assets {
       if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.anisotropy = Math.min(16, this.maxAniso);
       this.textures[path] = t;
+      finish?.();
       return t;
     } catch (e) {
+      finish?.(false);
       console.error('texture failed', path, e);
       return null;
     } finally { this._tick(path); }
@@ -179,10 +186,15 @@ export class Assets {
 
   async hdri(path) {
     this.total++;
+    const finish = this.timing?.begin('hdrLoad', path);
     try {
       const t = await this.hdr.loadAsync(BASE + path);
       t.mapping = THREE.EquirectangularReflectionMapping;
+      finish?.();
       return t;
+    } catch (error) {
+      finish?.(false);
+      throw error;
     } finally { this._tick(path); }
   }
 }

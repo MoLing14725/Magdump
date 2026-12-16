@@ -69,6 +69,39 @@ for (const state of ['menu', 'dead']) {
   });
 }
 
+test('full zoom suspends foreground lighting only while the camera has no visible prop', () => {
+  const { vm, frames } = fixture();
+  vm.rig.aim = { overlay: true };
+  vm.hidden = true;
+  assert.deepEqual(frames(20), { scope: 0, probe: 0 });
+  vm.nade = { visible: true };
+  assert.equal(frames(2).probe, 1);
+  vm.nade.visible = false;
+  assert.equal(frames(2).probe, 0);
+  vm.hidden = false;
+  assert.equal(frames(2).probe, 1);
+});
+
+test('a steady inset reuses its projection and draw filter until the inputs change', t => {
+  const { vm, game, frames } = fixture(1);
+  const renderer = game.renderer.renderer, filters = new Set();
+  const project = t.mock.method(vm.scopeCam, 'updateProjectionMatrix');
+  const draw = renderer.render;
+  renderer.render = (scene, camera) => {
+    if (camera === vm.scopeCam) filters.add(renderer.renderBufferDirect);
+    draw(scene, camera);
+  };
+  assert.equal(frames(8).scope, 5);
+  assert.equal(project.mock.callCount(), 1);
+  assert.equal(filters.size, 1);
+  renderer.renderBufferDirect = () => {};
+  vm.viewCam.zoom = 0.75;
+  vm.viewCam.updateProjectionMatrix();
+  assert.equal(frames(1).scope, 1);
+  assert.equal(project.mock.callCount(), 2);
+  assert.equal(filters.size, 2, 'a changed renderer hook must replace the old filter');
+});
+
 test('Medium refreshes the scope immediately on returning to a visible pose', () => {
   const { game, frames } = fixture(1);
   assert.equal(frames(2).scope, 2);

@@ -34,6 +34,8 @@ for (const rate of [21, 22, 29, 36]) {
 
 const ids = [...PRIMARY_LIST, ...SECONDARY_LIST];
 const { g, equip, mouse, events } = await inputFixture(ids);
+// Check projected motion of the actual inset. FOV overlays are covered by fov_zoom.test.mjs.
+g.settings.scopeMode = 'pip';
 const vm = g.viewmodel;
 vm.models.tplAnims = new FPAnims(JSON.parse(await readFile(
   new URL('../../public/assets/anims/fp_rifle_anims.json', import.meta.url), 'utf8')));

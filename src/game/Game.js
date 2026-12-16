@@ -24,7 +24,8 @@ import { Ambience } from '../world/Ambience.js';
 import { Player } from './Player.js';
 import { FPCamera } from './FPCamera.js';
 import { withPausedSleeves } from './weapons/FPSleeves.js';
-import { Weapon, lensBlend } from './weapons/Weapon.js';
+import { Weapon } from './weapons/Weapon.js';
+import { lensBlend, OVERLAY_START, scopeView } from '../render/Zoom.js';
 import { SLOTS, WEAPONS } from './weapons/WeaponDefs.js';
 import { GunModels } from './weapons/GunModels.js';
 import { ViewModel } from './weapons/ViewModel.js';
@@ -80,10 +81,11 @@ export class Game {
     installShadowProxyLayer(this.renderer.renderer);
     this.perf.mark('renderer');
     this.input = new Input(this.canvas);
-    this.audio = new Audio(s.volume);
+    const assetTiming = this.perf.timing?.assets;
+    this.audio = new Audio(s.volume, assetTiming);
     this.physics = await Physics.create();
     this.perf.mark('physics');
-    this.assets = new Assets(this.renderer.renderer, s);
+    this.assets = new Assets(this.renderer.renderer, s, assetTiming);
     // Reserve the last portion of the bar for CPU work and shader preparation.
     // The asset count grows while the manifest loads, so keep its progress monotonic.
     let shown = 0;
@@ -105,7 +107,7 @@ export class Game {
       this.assets.model('soldier', 'models/characters/soldier.glb'),
       this.assets.model('soldierTac', 'models/characters/soldier_tac.glb'),
       lodReady,
-      lodCacheLoad(),
+      lodCacheLoad(assetTiming),
     ]);
     // Samples populate the live audio bank as they arrive. A missing or slow
     // optional sound should never stall the menu once the scene is ready.
@@ -182,8 +184,13 @@ export class Game {
     onProgress?.(0.995, 'Preparing first frame');
     await prepareFrame(this, Bot.modelKeys);
     this.perf.mark('first frame ready');
-    setInterval(lodCacheSave, 10000); // persist newly computed LODs (menu, match start) in the background (perf)
     onProgress?.(1, 'Ready');
+  }
+
+  saveMenuCache() {
+    const allowed = () => !this.started && !this._benchRunning && !this._rosterWaiters &&
+      !this.menu?.el?.inert && (this.match?.state === 'idle' || this.match?.state === 'ended');
+    lodCacheSave(allowed, this.perf?.timing?.assets);
   }
 
   async _compileScenes() {
@@ -250,6 +257,7 @@ export class Game {
             if (!Bot.modelKeys.includes(key)) this.pendingPropKeys.push(key);
           }
           this._rigsReady = true;
+          if (this.menu?.isOpen) this.saveMenuCache();
         });
       // Init starts preparation before any Play action is awaiting it. Handle
       // a background failure and let the next attempt retry the shared work.
@@ -378,6 +386,11 @@ export class Game {
     // only attaches the cached rig. Both models are requested during loading.
     const secondary = this.inventory[1];
     if (this.gunModels.has([secondary.stats.model])) this.viewmodel.getRig(secondary);
+  }
+
+  applyScopeMode() {
+    this.viewmodel.applyScopeMode();
+    prepareLoadout(this).catch(error => console.warn('Scope preview skipped', error));
   }
 
   cancelLoadoutChange() {
@@ -862,8 +875,9 @@ export class Game {
     // without amplifying sideways jitter or changing the player's aim.
     const kickScale = Math.sqrt(s.kick) * (1 - w.adsT * 0.72) * (this.settings.reduceMotion ? 0.4 : 1);
     // The full-screen overlay already magnifies camera travel with the world.
+    const fullScreen = scopeView(s, this.settings) === 'overlay';
     const pitchSpeed = this.settings.reduceMotion ? 0.047 * kickScale
-      : Math.min(0.34, 0.24 * Math.sqrt(s.kick)) * (s.overlay ? 1 - w.adsT * 0.6 : 1);
+      : Math.min(0.34, 0.24 * Math.sqrt(s.kick)) * (fullScreen ? 1 - w.adsT * 0.6 : 1);
     const side = shot.yaw / Math.max(1e-4, Math.abs(shot.pitch) + Math.abs(shot.yaw));
     this.fpcam.addKick(pitchSpeed, side * 0.01 * kickScale, -side * 0.014 * kickScale);
     this.viewmodel.onFire(shot);
@@ -1032,8 +1046,8 @@ export class Game {
         const hipFov = this.fpcam.hipFov; // Match the base projection of the displayed frame.
         // FPCamera stops updating the projection within 0.01° of its target.
         const zoomK = camera.fov < hipFov - 0.01 ? Math.tan(camera.fov * DEG / 2) / Math.tan(hipFov * DEG / 2) : 1;
-        const gain = w.stats.scope && !w.stats.overlay && w.adsT > 0.16
-          ? zoomK + (1 / w.lensZoom() - zoomK) * lensBlend(w.adsT) : zoomK;
+        const blend = scopeView(w.stats, s) === 'lens' ? lensBlend(w.adsT) : 0;
+        const gain = blend ? zoomK + (1 / w.lensZoom() - zoomK) * blend : zoomK;
         const sens = s.sensitivity * gain * (1 + (s.adsSensMult - 1) * w.adsT);
         const pitchBefore = p.pitch, yawBefore = p.yaw;
         p.look(m.x, s.invertY ? -m.y : m.y, sens);
@@ -1041,7 +1055,7 @@ export class Game {
         this.aimRecoil.look(p.pitch - pitchBefore, p.yaw - yawBefore);
 
         // Sniper scope sway + hold breath.
-        if (w.stats.overlay && w.adsT > 0.8) {
+        if (w.stats.overlay && w.adsT > OVERLAY_START) {
           const holding = inp.is('sprint');
           if (holding && this.breath > 0) this.breath = Math.max(0, this.breath - dt / 5);
           else this.breath = Math.min(1, this.breath + dt / 4);
@@ -1171,7 +1185,10 @@ export class Game {
             p.pitch = clamp(p.pitch + rec.dp, -89 * DEG, 89 * DEG);
             p.yaw += rec.dy;
           }
-          if (shot) this._playerFire(shot);
+          if (shot) {
+            timing?.markFirstShot?.();
+            this._playerFire(shot);
+          }
           remaining = age;
         }
         this.currentSpread = w.currentSpread(winput.moveF, winput.airborne, winput.crouched);
@@ -1213,7 +1230,7 @@ export class Game {
     // Camera + viewmodel.
     const lobby = !this.started && this.paused && !this._benchRunning && this.menu?.isOpen && this.menu.page !== 'end';
     if (lobby && this._deferredRigs) this._prepareRigs();
-    this.fpcam.update(dt, p, this.currentWeapon, this.mode.range?.minHalfWidth, lobby);
+    this.fpcam.update(dt, p, this.currentWeapon, this.mode.range?.minHalfWidth, lobby, this.viewmodel.rig?.aim);
     this.renderer.camera.updateMatrixWorld();
     // The scope draws inside ViewModel.update from the same eye as the main pass.
     // Finish visibility and newly revealed poses before either draw caches transforms.
@@ -1224,7 +1241,7 @@ export class Game {
     if (scene) scene._botDrawFrame = this.frame;
     try { this.viewmodel.update(dt, { weapon: this.currentWeapon, player: p, mouse: m, fpcam: this.fpcam }); }
     finally { if (scene) scene._botDrawFrame = undefined; }
-    this.viewmodel.holder.visible = p.alive && this.started;
+    this.viewmodel.holder.visible = p.alive && this.started && !this.viewmodel.foregroundHidden;
     timing?.stage('hands');
     if (timing) timing.phase = 'audio listener';
     this.audio.updateListener(this.renderer.camera);

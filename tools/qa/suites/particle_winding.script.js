@@ -6,7 +6,7 @@
   check(source.material.side === 0 && source.material.uniforms.stretch.value > 0, 'expected stretched FrontSide');
   check(!gl.isContextLost() && !gl.getError(), 'prior WebGL error');
   const scene = new view.scene.constructor(), eye = new view.camera.constructor(60, 1, 0.1, 10);
-  const target = new g.viewmodel.scopeRT.constructor(size, size, { depthBuffer: false });
+  const target = new view.composer.inputBuffer.constructor(size, size, { depthBuffer: false });
   const geo = source.geometry.clone(), mesh = new source.constructor(geo, source.material);
   mesh.frustumCulled = false;
   scene.add(mesh);

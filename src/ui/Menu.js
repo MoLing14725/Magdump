@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS = {
   // Render: FSR 1 upscaling ('off' | 'quality' | 'balanced' | 'performance' | 'dynamic'), picked by GPU tier until the
   // player chooses (upscalingAuto). sharpness drives RCAS (FSR on) or CAS (Off). Adaptive quality steps features
   // down on slow machines while qualityAuto is still true (src/render/Adaptive.js); adaptiveLevel persists.
-  renderBudget: 'auto', upscaling: 'off', upscalingAuto: true, sharpness: 0.8, adaptiveQuality: true, adaptiveLevel: 0,
+  renderBudget: 'auto', scopeMode: 'fov', upscaling: 'off', upscalingAuto: true, sharpness: 0.8, adaptiveQuality: true, adaptiveLevel: 0,
   loadout: { primary: 'm4', secondary: 'p226', attachments: {} },
   career: { xp: 0, matches: 0, wins: 0, kills: 0, deaths: 0 },
 };
@@ -44,6 +44,7 @@ export function loadSettings() {
       merged.botCount = Math.round(merged.botCount);
       merged.gpuSampling = merged.gpuSampling === true;
       if (!['auto', 'lean', 'full'].includes(merged.renderBudget)) merged.renderBudget = 'auto';
+      if (merged.scopeMode !== 'pip') merged.scopeMode = 'fov';
       if (merged.upscaling !== 'dynamic' && !PRESET_UPSCALING.includes(merged.upscaling)) {
         merged.upscaling = DEFAULT_SETTINGS.upscaling;
       }
@@ -213,6 +214,7 @@ export class Menu {
   }
 
   _enter() {
+    this.game.saveMenuCache?.();
     // Both pause and the end-of-match menu are safe places to apply a late edit.
     if (this._deferredSelection) {
       this._deferredSelection = false;
@@ -292,6 +294,7 @@ export class Menu {
       launch?.abort();
       button?.removeAttribute?.('aria-busy');
       this.el.inert = false;
+      if (!g.started) g.saveMenuCache?.();
       const retry = this.paused && act !== 'inspect' ? 'resume' : act;
       if (this.isOpen) this.el.querySelector(`[data-act="${retry}"]`)?.focus();
     }
@@ -416,6 +419,8 @@ export class Menu {
       ${range('fov', 'World FOV (16:9 horizontal)', 70, 120, 1)}${range('viewmodelFov', 'Viewmodel FOV (vertical)', 40, 70, 1)}
       ${sel('renderBudget', 'Rendering mode', [['auto', 'Auto'], ['lean', 'Lean'], ['full', 'Full']])}
       <span class="budget-note" data-budget-note>${budgetNote(s.renderBudget)}</span>
+      ${sel('scopeMode', 'Scope rendering', [['fov', 'FOV zoom'], ['pip', 'Picture in picture']])}
+      <span class="budget-note">${tr('FOV zoom draws the world once. The 4×/8× view always uses FOV zoom.')}</span>
       ${sel('quality', 'Quality', [['auto', 'Auto'], ...QUALITY_NAMES.map((name, i) => [i, name])], s.qualityAuto === false ? s.quality : 'auto')}
       ${temporaryGraphics(s)
         ? `<span style="grid-column:1/-1;color:var(--dim);font-size:14px">${tr('Temporary graphics. Quality and upscaling reset when you reload.')}</span>`
@@ -432,9 +437,10 @@ export class Menu {
       <template id="timingControls">
         <label id="timingLabel"></label>
         <div class="seg matchTiming">
-          <button id="saveTiming" title="${tr('Save local frame timings as JSON')}" aria-describedby="timingLabel timingSummary">${tr('Save report')}</button>
+          <button id="saveTiming" title="${tr('Save local frame timings as JSON')}" aria-describedby="timingLabel timingSummary timingPrivacy">${tr('Save report')}</button>
           <span id="timingSummary" role="status"></span>
         </div>
+        <span id="timingPrivacy" class="budget-note">${tr('Includes game asset paths and timings. Saved locally only.')}</span>
       </template>
       <label>${tr('Crosshair colour')}</label><div class="swatches">${['#ffffff', '#7dff6a', '#3fe0ff', '#ffd23f', '#ff4df0'].map((c) => `<button class="${s.crosshairColor === c ? 'on' : ''}" data-color="${c}" style="--c:${c}"></button>`).join('')}</div><span></span>
     </div></div>
@@ -592,6 +598,7 @@ export class Menu {
     });
     m.querySelectorAll('[data-seg]').forEach((el) => el.addEventListener('click', () => {
       const key = el.dataset.seg;
+      if (key === 'scopeMode' && s.scopeMode === el.dataset.v) return;
       if (key === 'quality') {
         if (el.classList.contains('on')) return;
         s.qualityAuto = el.dataset.v === 'auto';
@@ -601,6 +608,7 @@ export class Menu {
         if (s.upscalingAuto !== false) s.upscaling = PRESET_UPSCALING[s.quality];
       } else {
         s[key] = el.dataset.v;
+        if (key === 'scopeMode') g.applyScopeMode();
         if (key === 'upscaling') s.upscalingAuto = false;
         if (key === 'renderBudget') {
           s.adaptiveLevel = 0;

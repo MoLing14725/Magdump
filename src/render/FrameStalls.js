@@ -1,4 +1,5 @@
 import { FrameGpuSamples } from './GpuTimer.js';
+import { AssetTiming } from './AssetTiming.js';
 
 const LIMIT = 16;
 const LONG_FRAME_MS = 50;
@@ -38,6 +39,7 @@ export class FrameStalls {
     this.game = game;
     this.stages = {};
     this.gpu = new FrameGpuSamples(game.renderer?.gpuTimer);
+    this.assets = new AssetTiming();
     // Keep live pacing independent of the 50 ms stall threshold. Reuse
     // these records across matches and sort only on a report request.
     this.samples = Array.from({ length: WINDOW }, () => ({}));
@@ -74,6 +76,7 @@ export class FrameStalls {
   }
 
   newMatch() {
+    this.matchStartMs = this.lastFrameEndMs = performance.now();
     this.watchSince = Date.now();
     this.probedFrame = null;
     // Setup can change the pending mode before a launch is confirmed.
@@ -81,6 +84,8 @@ export class FrameStalls {
     // Keep the boot-time classification without including a device identifier.
     this.softwareRendererDetected = this.game.renderer?.gpuInfo?.software ?? null;
     this.history = [];
+    this.firstShot = null;
+    this.firstScope = this.scopeDrawFrame = this.scopeResizeFrame = null;
     this.next = 0;
     this.worst = null;
     this.frames = this.elapsed = this.peak = this.slow = this.severe = 0;
@@ -92,6 +97,34 @@ export class FrameStalls {
 
   get records() {
     return this.history.slice(this.next).concat(this.history.slice(0, this.next));
+  }
+
+  // Record only a confirmed local action, once per match. Repeated input,
+  // a blocked action or another actor's effects must not start this window.
+  markFirstShot() {
+    if (this.firstShot || this.start == null || this.renderStart != null) return;
+    const frame = this.game.frame;
+    this.firstShot = { frame, atMs: ms(performance.now()), frames: [] };
+    this.gpu.begin(this.game.settings?.gpuSampling === true, frame);
+  }
+
+  // Timestamp the first real lens pass, framed marker or overlay reveal. Keep recording
+  // which later frames draw the world again, including half-rate refreshes.
+  markScope(type, resized = false) {
+    if (this.start == null || this.renderStart != null) return;
+    const frame = this.game.frame;
+    if (type === 'lens') this.scopeDrawFrame = frame;
+    if (resized) this.scopeResizeFrame = frame;
+    if (this.firstScope) return;
+    this.firstScope = { type, frame, atMs: ms(performance.now()), frames: [] };
+    this.gpu.begin(this.game.settings?.gpuSampling === true, frame, 'scope');
+  }
+
+  scopeState() {
+    if (!this.scopeType) return null;
+    return { type: this.scopeType, progress: +this.scopeProgress.toFixed(3),
+      overlayVisible: this.overlayVisible, lensDrawn: this.scopeDrawFrame === this.frame,
+      lensResized: this.scopeResizeFrame === this.frame, lensSize: this.lensSize };
   }
 
   reset() {
@@ -137,6 +170,8 @@ export class FrameStalls {
   // Capture game state now, before a later menu change or respawn. Export
   // only timing and rendering counters. Never serialize settings or inputs.
   report() {
+    const recent = this.records;
+    const stalls = this.worst && !recent.includes(this.worst) ? [this.worst, ...recent] : recent;
     return {
       softwareRendererDetected: this.softwareRendererDetected,
       mode: this.mode, frames: this.frames, elapsedMs: ms(this.elapsed),
@@ -146,7 +181,10 @@ export class FrameStalls {
       atLeast33ms: this.over33, gpuTiming: this.gpu.summary(),
       renderBudget: this.lastBudget, outputSize: this.lastOutput && [this.lastOutput.w, this.lastOutput.h],
       atLeast50ms: this.slow, atLeast250ms: this.severe,
-      worst: this.worst, recent: this.records,
+      firstShot: this.firstShot && { ...this.firstShot, frames: this.firstShot.frames.slice() },
+      firstScope: this.firstScope && { ...this.firstScope, frames: this.firstScope.frames.slice() },
+      worst: this.worst, recent,
+      assetTiming: this.assets.report(this.matchStartMs, this.lastFrameEndMs, stalls),
       lastUnresponsiveFrame: this.lastHang,
     };
   }
@@ -158,12 +196,24 @@ export class FrameStalls {
         window.__qaFixedDt != null || window.__qaSkipRender) return this.reset();
     const now = performance.now();
     if (this.end != null) {
+      this.lastFrameEndMs = now;
       const duration = now - this.start;
       const sample = this.samples[this.frames % WINDOW];
       sample.frameMs = duration;
       sample.updateMs = this.renderStart - this.start;
       sample.renderMs = this.end - this.renderStart;
       sample.gapMs = now - this.end;
+      // Presentation can trail submission by several frames. Preserve these
+      // samples even when they fall below the long-frame threshold.
+      const shot = this.firstShot, scope = this.firstScope;
+      const nearShot = shot && this.frame >= shot.frame && this.frame < shot.frame + 4;
+      const nearScope = scope && this.frame >= scope.frame && this.frame < scope.frame + 8;
+      if (nearShot || nearScope) {
+        const entry = { frame: this.frame, frameMs: ms(duration), updateMs: ms(sample.updateMs),
+          renderMs: ms(sample.renderMs), gapMs: ms(sample.gapMs), programDelta: this.programs - this.beforePrograms };
+        if (nearShot) shot.frames.push(entry);
+        if (nearScope) scope.frames.push({ ...entry, scope: this.scopeState() });
+      }
       for (let i = 0; i < STAGES.length; i++) sample[STAGES[i]] = this.stages[STAGES[i]] ?? 0;
       this.frames++;
       this.elapsed += duration;
@@ -180,6 +230,7 @@ export class FrameStalls {
           size: [this.w, this.h], draws: this.draws, triangles: this.triangles,
           updateStagesMs: { ...this.stages },
         };
+        if (this.scopeType) record.scope = this.scopeState();
         if (duration > this.peak) this.worst = record;
         this.history[this.next] = record;
         this.next = (this.next + 1) % LIMIT;
@@ -231,7 +282,7 @@ export class FrameStalls {
 
   finish() {
     const g = this.game;
-    this.gpu.end();
+    this.gpu.end(g.frame);
     if (this.renderStart == null || g.paused || !g.started) {
       // A live Range reset can clear the sample in the middle of update.
       this.reset();
@@ -240,6 +291,12 @@ export class FrameStalls {
     }
     this.end = performance.now();
     this.frame = g.frame;
+    const aim = g.viewmodel?.rig?.aim;
+    this.scopeProgress = g.currentWeapon?.adsT ?? 0;
+    this.scopeType = g.player?.alive && this.scopeProgress > 0
+      ? (aim?.lens ? 'lens' : aim?.framed ? 'framed' : aim?.overlay ? 'overlay' : null) : null;
+    this.overlayVisible = !!g.hud?._scopeOn;
+    this.lensSize = this.scopeType === 'lens' ? g.viewmodel.scopeRT.width : null;
     // The read can finish during the gap before the next callback.
     this.probeReadPending = !!g.viewmodel?._probeBusy;
     this.lastOutput = g.renderer.outputSize;

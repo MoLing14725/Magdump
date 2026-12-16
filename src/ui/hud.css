@@ -308,12 +308,12 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; margin-right: 6px;
   content: ""; position: absolute; inset: 0;
   transform: scale(var(--rim-scale, 1));
   /* One viewport-sized vignette. The centre stays fully transparent. */
-  background: radial-gradient(circle 46vmin,
+  background: radial-gradient(circle calc(var(--scope-size) / 2),
     transparent 58%, rgba(8, 17, 21, .04) 71%, rgba(4, 13, 19, .24) 83%,
     rgba(4, 10, 13, .62) 92%, rgba(5, 11, 14, .9) 96%, #030609 97.5%,
     #111a21 98.4%, #070a0d 99.5%, #10151a 101%, #06080a 103%, #020304 115%, #010203 138%);
 }
-#scope.on { display: block; }
+#scope.ready { display: block; contain: layout paint; will-change: opacity; }
 #scope .glare {
   position: absolute; left: 50%; top: 50%; width: 89vmin; height: 89vmin;
   transform: translate(-50%, -50%) scale(var(--rim-scale, 1));
@@ -327,7 +327,7 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; margin-right: 6px;
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
 }
 #scope .lens {
-  width: 92vmin; height: 92vmin; color: #060808;
+  width: var(--scope-size); height: var(--scope-size); color: #060808;
   transform: translate(-50%, -50%) scale(var(--rim-scale, 1));
 }
 #scope .center {
@@ -340,6 +340,7 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; margin-right: 6px;
   color: var(--gold2); text-shadow: 0 1px 3px #000;
 }
 #scope .breath {
+  display: var(--breath-display, block);
   width: clamp(48px, 14vmin, 144px); height: clamp(2px, .38vmin, 4px);
   background: rgba(235, 242, 247, .24); box-shadow: 0 0 0 1px rgba(3, 7, 9, .5);
 }

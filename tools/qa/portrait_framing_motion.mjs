@@ -7,6 +7,7 @@ import { inputFixture } from './input_fixture.mjs';
 
 const ids = [...PRIMARY_LIST, ...SECONDARY_LIST];
 const { g, equip, mouse, camera, key } = await inputFixture(ids);
+g.settings.scopeMode = 'pip';
 const view = g.viewmodel.viewCam, models = new GunModels({});
 for (const [id, mesh] of Object.entries(g.viewmodel.models.src)) models._prepGun(id, mesh);
 function resize(aspect) {

@@ -37,7 +37,7 @@ export const BENCH_STEPS = [
   { name: 'Shadow map 1024 + 1-tap PCF', o: { shadow: 1024, pcfLite: true } },
   { name: 'No light probe / viewmodel sun shadow', o: { probe: 0, vmShadow: 0 } },
   { name: 'Light pool 2', o: { lights: 2 } },
-  { name: 'No scope PiP', o: { pip: 0 } },
+  { name: 'No scope PiP', o: { pip: 0 }, requiresPiP: true },
   { name: 'Material cohesion (applyUnify) off', o: { unify: 'off' } },
   { name: 'Material cohesion lite', o: { unify: 'lite' } },
   { name: 'Fog shader off', o: { fog: false } },
@@ -118,7 +118,8 @@ export async function runBenchmark(g, opts = {}) {
   const R = g.renderer, rr = R.renderer, s = g.settings, menu = g.menu;
   const timer = R.gpuTimer, wasTiming = timer.enabled, wasSkipping = window.__qaSkipRender;
   const stepMs = opts.stepMs ?? 2500, settleMs = opts.settleMs ?? 700;
-  const steps = opts.steps ? BENCH_STEPS.filter((st, i) => opts.steps.includes(i)) : BENCH_STEPS;
+  const steps = BENCH_STEPS.filter((st, i) => opts.steps ? opts.steps.includes(i)
+    : !st.requiresPiP || s.scopeMode === 'pip');
   const ui = overlay();
   ui.innerHTML = zh ? '<b>图形性能测试</b> · 准备中，按 Esc 取消。' : '<b>Graphics benchmark</b> — preparing… Press Esc to cancel.';
   const wasStarted = g.started, wasPaused = g.paused;

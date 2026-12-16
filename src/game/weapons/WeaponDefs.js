@@ -13,8 +13,8 @@
 //         10+-shot string (the rest is the shooter's job)
 export const SLOTS = ['optic', 'muzzle', 'barrel', 'underbarrel', 'magazine', 'laser'];
 
-// All four powers share the same art and handling. The compact choices
-// magnify just the glass and keep the world camera at its normal FOV.
+// All four powers share the same art and handling. In optional PiP mode
+// the compact choices keep the surrounding view at its normal FOV.
 const COMPACT_SCOPES = ['scope15', 'scope2', 'scope25'];
 const COMBAT_SCOPES = [...COMPACT_SCOPES, 'acog'];
 function combatScope(zoom, lensOnly = false) {

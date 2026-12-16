@@ -7,6 +7,7 @@ import { inputFixture } from '../qa/input_fixture.mjs';
 
 test('fresh scope and main draws share visibility from the current eye, including on a reveal', async t => {
   const { g, camera, equip, mouse } = await inputFixture(['vss']);
+  g.settings.scopeMode = 'pip';
   t.after(() => { window.__qaSkipRender = true; g.physics.world.free(); });
   equip();
   for (let i = 0; i < 60; i++) g.update(1 / 60);

@@ -124,8 +124,10 @@
     };
     scene.background = null; r.autoClear = false;
     const clone = source => { const rt = source.clone(); targets.push(rt); return rt; };
-    const full = { color: clone(vm.scopeRT) }, live = { color: clone(vm.scopeRT) };
-    for (const p of [full, live]) p.color.setSize(width, height);
+    const hdr = view.composer.inputBuffer;
+    const color = new hdr.constructor(width, height, { type: hdr.texture.type });
+    targets.push(color);
+    const full = { color }, live = { color: clone(color) };
     for (let tick = 1; tick <= 6; tick++) {
       original.update.call(g, 1 / 60);
       const frame = g.frame, time = g.time;

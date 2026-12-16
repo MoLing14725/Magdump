@@ -66,6 +66,7 @@ function checkCollimation(vm, weapon, radius, label) {
 
 test('compact lenses magnify only their own view and change scale when swapped', async t => {
   const { g, equip, mouse, camera } = await inputFixture(PRIMARY_LIST);
+  g.settings.scopeMode = 'pip';
   t.after(() => { window.__qaSkipRender = true; g.physics.world.free(); });
   const vm = g.viewmodel, view = vm.viewCam, models = new GunModels({});
   for (const [key, mesh] of Object.entries(vm.models.src)) models._prepGun(key, mesh);

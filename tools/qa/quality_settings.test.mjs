@@ -10,7 +10,7 @@ const { Menu, DEFAULT_SETTINGS, loadSettings } = await import('../../src/ui/Menu
 const { Assets } = await import('../../src/core/Assets.js');
 hooks.deregister();
 
-// Bind the real settings handlers to just the quality, scaling and adaptation controls.
+// Bind the real settings handlers to the graphics controls under test.
 function panel(tier, preferences = {}) {
   const s = { ...DEFAULT_SETTINGS, quality: tier, ...preferences };
   let saved;
@@ -27,8 +27,8 @@ function panel(tier, preferences = {}) {
   const menu = Object.assign(Object.create(Menu.prototype), { s, game: { renderer, assets, audio: { ui() {} } } });
   const adaptive = Object.assign(new EventTarget(), { type: 'checkbox', dataset: { set: 'adaptiveQuality' } });
   const dynamic = Object.assign(new EventTarget(), { type: 'checkbox', dataset: { set: 'dynamicRes' } });
-  const scale = {}, resolution = {}, note = {}, groups = { quality: [], upscaling: [] };
-  const buttons = menu.settingsHtml().matchAll(/<button class="(on|)" data-seg="(quality|upscaling)" data-v="([^"]+)">([^<]+)<\/button>/g);
+  const scale = {}, resolution = {}, note = {}, groups = { quality: [], upscaling: [], scopeMode: [] };
+  const buttons = menu.settingsHtml().matchAll(/<button class="(on|)" data-seg="(quality|upscaling|scopeMode)" data-v="([^"]+)">([^<]+)<\/button>/g);
   for (const [, selected, seg, v, textContent] of buttons) {
     let active = !!selected;
     groups[seg].push(Object.assign(new EventTarget(), {
@@ -40,7 +40,7 @@ function panel(tier, preferences = {}) {
   const controls = {
     '[data-texture-notice]': note, '[data-set="adaptiveQuality"]': adaptive, '[data-resinfo]': resolution,
     '[data-set="dynamicRes"]': dynamic, '[data-set="renderScale"]': scale,
-    'input[data-set]': [adaptive, dynamic], '[data-seg]': [...groups.quality, ...groups.upscaling],
+    'input[data-set]': [adaptive, dynamic], '[data-seg]': Object.values(groups).flat(),
     '[data-seg="quality"]': groups.quality, '[data-seg="upscaling"]': groups.upscaling,
   };
   menu.main = { querySelector: key => controls[key], querySelectorAll: key => controls[key] ?? [] };
@@ -49,6 +49,25 @@ function panel(tier, preferences = {}) {
   const active = key => groups[key].filter(b => b.classList.contains('on')).map(b => b.textContent);
   return { s, adaptive, dynamic, scale, menu, resolution, note, select, active };
 }
+
+test('scope rendering defaults to FOV for old saves and applies each new choice once', () => {
+  const { s, menu, select, active } = panel(1);
+  for (const scopeMode of [undefined, null, 'invalid']) {
+    localStorage.setItem('ironline.settings', JSON.stringify({ scopeMode }));
+    assert.equal(loadSettings().scopeMode, 'fov');
+  }
+  const applied = [];
+  menu.game.applyScopeMode = () => applied.push(s.scopeMode);
+  assert.deepEqual(active('scopeMode'), ['FOV zoom']);
+  select('pip', 'scopeMode');
+  select('pip', 'scopeMode');
+  assert.deepEqual(active('scopeMode'), ['Picture in picture']);
+  assert.equal(loadSettings().scopeMode, 'pip');
+  select('fov', 'scopeMode');
+  assert.deepEqual(active('scopeMode'), ['FOV zoom']);
+  assert.equal(loadSettings().scopeMode, 'fov');
+  assert.deepEqual(applied, ['pip', 'fov']);
+});
 
 test('returning to Auto uses the detected tier, updates resolution and preserves explicit scaling', () => {
   for (const [tier, preset, scaling] of [[0, 'Low', 'Performance'], [1, 'Medium', 'Balanced'], [2, 'High', 'Quality']]) {

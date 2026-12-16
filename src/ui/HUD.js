@@ -1,5 +1,6 @@
 import { tr, zh } from './i18n.js';
 import { DEG } from '../core/MathUtil.js';
+import { overlayBlend, OVERLAY_START, scopeView, SCOPE_DIAMETER_VMIN } from '../render/Zoom.js';
 import { DepotMap } from './DepotMap.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -105,7 +106,7 @@ export class HUD {
       <div id="bloodVignette"></div>
       <div id="deathfx"></div>
       <div id="flashbang"></div>
-      <div id="scope">
+      <div id="scope" style="--scope-size:${SCOPE_DIAMETER_VMIN}vmin">
         <i class="glare"></i>
         <svg class="lens" viewBox="-400 -400 800 800" aria-hidden="true">
           <defs>
@@ -451,22 +452,29 @@ export class HUD {
 
   _updateScope() {
     const { player, currentWeapon: w, breath, viewmodel } = this.game;
-    const visible = !!(player.alive && w?.stats.overlay && w.adsT > 0.8);
+    const active = !!(player.alive && w?.adsT > 0 && scopeView(w.stats, this.game.settings) === 'overlay');
+    const visible = active && w.adsT > OVERLAY_START;
+    // Lay out the full-screen overlay during the approach. Its first
+    // visible frame only needs to change opacity, even after a reversal.
+    if (this._scopeReady !== active) {
+      this._scopeReady = active;
+      this.el.scope.classList.toggle('ready', active);
+    }
     if (this._scopeOn !== visible) {
       this._scopeOn = visible;
+      if (visible) this.game.perf?.timing?.markScope?.('overlay');
       this.el.scope.classList.toggle('on', visible);
     }
+    if (!active) return;
+    this._set(this.el.scopeZoom, 'zl', 'text', `${w.zoom()}×`);
+    this._set(this.el.scope, 'so', '--breath-display', w.stats.overlay ? 'block' : 'none');
+    this._set(this.el.scope, 'so', 'opacity', overlayBlend(w.adsT).toFixed(3));
     if (!visible) return;
-
-    // Complete the fade when the first-person model leaves the screen.
-    const t = Math.min(1, (w.adsT - 0.8) / 0.12);
-    this._set(this.el.scope, 'so', 'opacity', (t * t * (3 - 2 * t)).toFixed(3));
     // Only the outer glass moves. The marker and readout keep their positions.
     const lift = viewmodel?.zoomPulse ?? 0;
     this._set(this.el.scope, 'so', '--rim-scale', (1 + 0.045 * lift).toFixed(4));
     this._set(this.el.scopeGlare, 'sg', 'opacity', Math.min(1, viewmodel?.flash.spill ?? 0).toFixed(3));
-    this._set(this.el.scopeZoom, 'zl', 'text', `${w.zoom()}×`);
-    this._set(this.el.breath, 'br', 'transform', `scaleX(${(breath ?? 1).toFixed(3)})`);
+    if (w.stats.overlay) this._set(this.el.breath, 'br', 'transform', `scaleX(${(breath ?? 1).toFixed(3)})`);
   }
 
   _updateAmmo(w, grenades, range) {

@@ -8,6 +8,7 @@ import { inputFixture } from './input_fixture.mjs';
 
 const ids = ['m4', 'vss']; // removable and integrated glass
 const { g, p, camera, equip, mouse, move } = await inputFixture(ids);
+g.settings.scopeMode = 'pip';
 const { DEFAULT_SETTINGS } = await import('../../src/ui/Menu.js');
 const vm = g.viewmodel, view = vm.viewCam, renderer = g.renderer.renderer;
 const powers = { scope15: 1.5, scope2: 2, scope25: 2.5, acog: 3.5 };

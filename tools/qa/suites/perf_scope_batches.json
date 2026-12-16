@@ -3,6 +3,7 @@
   "match": false,
   "w": 478, "h": 269,
   "bootSettings": {
+    "scopeMode": "pip",
     "quality": 0, "qualityAuto": false, "adaptiveQuality": false, "dynamicRes": false,
     "upscaling": "performance", "upscalingAuto": false, "renderScale": 1,
     "loadout": { "primary": "vss", "secondary": "p226", "attachments": {} },

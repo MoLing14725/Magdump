@@ -32,10 +32,12 @@ function contentKey(pos, index, groups, maxTris, error, attributes) {
 }
 const idbReq = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 /** Load cached LOD index buffers (call before building content; never throws, gives up after 1.5 s). */
-export async function lodCacheLoad() {
+export async function lodCacheLoad(timing) {
   let opening, db, tx, timer;
+  let finish;
   try {
     if (typeof indexedDB === 'undefined') return;
+    finish = timing?.begin('lodRead');
     const open = indexedDB.open('ironline-lod', 1);
     open.onupgradeneeded = () => open.result.createObjectStore('idx');
     opening = idbReq(open);
@@ -68,6 +70,7 @@ export async function lodCacheLoad() {
     else opening?.then(connection => connection.close?.(), () => {});
   } finally {
     clearTimeout(timer);
+    finish?.(!!db && _idb.db === db);
   }
 }
 // IndexedDB clones each value on the calling thread. A cold depot load plus the
@@ -75,20 +78,24 @@ export async function lodCacheLoad() {
 const SAVE_ROWS = 12, SAVE_BYTES = 192 * 1024;
 
 /** Schedule at most one idle callback or write transaction at a time. */
-export function lodCacheSave() {
-  if (!_idb.db || !_idb.dirty.size || _idb.saving) return;
+export function lodCacheSave(allowed = () => true, timing) {
+  if (!_idb.db || !_idb.dirty.size || _idb.saving || !allowed()) return;
   _idb.saving = true;
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(saveBatch, { timeout: 250 });
-  else setTimeout(saveBatch, 16);
+  const run = deadline => saveBatch(deadline, allowed, timing);
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 250 });
+  else setTimeout(run, 16);
 }
 
-function saveBatch(deadline) {
-  // A version change may have detached the database since scheduling.
-  if (!_idb.db) { _idb.saving = false; return; }
+function saveBatch(deadline, allowed, timing) {
+  // Play may have started while the callback was queued, even after an
+  // idle deadline expired. Keep all unsent entries for the next menu.
+  if (!_idb.db || !allowed()) { _idb.saving = false; return; }
   const batch = [];
   const budget = deadline && !deadline.didTimeout ? Math.min(1, deadline.timeRemaining() - 0.5) : 1;
   const end = performance.now() + budget;
   let tx, bytes = 0;
+  const submitted = timing?.begin('lodSubmit');
+  const committed = timing?.begin('lodWrite');
   try {
     tx = _idb.db.transaction('idx', 'readwrite');
     const store = tx.objectStore('idx');
@@ -105,15 +112,19 @@ function saveBatch(deadline) {
       if (batch.length >= SAVE_ROWS || bytes >= SAVE_BYTES || performance.now() >= end) break;
     }
     tx.oncomplete = () => {
+      committed?.();
       // A new reduction may have replaced the value while the transaction ran.
       for (const [key, levels] of batch) if (_idb.dirty.get(key) === levels) _idb.dirty.delete(key);
       _idb.saving = false;
-      lodCacheSave();
+      lodCacheSave(allowed, timing);
     };
-    tx.onabort = () => { _idb.saving = false; }; // retry at the next periodic save
+    tx.onabort = () => { committed?.(false); _idb.saving = false; };
+    submitted?.();
   } catch {
     // Failed transaction or synchronous clone error. Keep dirty values for retry.
     try { tx?.abort(); } catch { /* already inactive */ }
+    submitted?.(false);
+    committed?.(false);
     _idb.saving = false;
   }
 }

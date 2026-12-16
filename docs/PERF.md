@@ -14,6 +14,101 @@ The last object reports throughput over the full slowest tenth, computed as
 submission and callback gap all refer to those same frames. The gap includes
 browser scheduling and waiting for presentation. It cannot isolate GPU time.
 
+### Reading a cold-start report
+
+After reloading the page, play a match and use **Settings → Video → Save report**.
+For a comparison, start a second match on the same page and save again. Reports
+stay on the device. The game strips origins, query strings and fragments from
+asset paths and omits external resources and long-task attribution.
+
+Find the frame from `worst.frame` in `assetTiming.matches`. Each match gives
+the callback gap on the page performance clock, in milliseconds. Its three
+index lists point into `assetTiming.requests`, `operations` and `longTasks`
+using zero-based indices. Overlap alone cannot show which work caused a gap.
+When GPU sampling is enabled, `gpuTiming.peakFrame` identifies the frame that
+produced the largest available sample. Many frames have no GPU sample.
+
+* Requests cover the match and a two-second lead-in. `earlierDelivery` counts
+  earlier responses on the page. `likelyCache` means zero bytes transferred
+  with a nonempty body. A validated response can still involve a network trip.
+* Model, texture and audio loads include their fetch and processing time.
+  Audio decode is timed separately within the load. A null end time means
+  the operation was pending at export. Check availability and truncation flags
+  before interpreting an empty list.
+* The report keeps earlier LOD cache operations to show whether the lobby
+  finished its work before launch. `lodRead` covers opening and reading the
+  cache. `lodSubmit` measures synchronous copying and submission within the
+  longer `lodWrite` transaction. The lobby and results screen allow new
+  batches. Play defers pending batches until the next menu, including while
+  paused. A transaction already submitted can finish during play.
+
+### First action after loading
+
+At startup the renderer draws the foreground flash and populated world
+effects into a temporary 24×24 HDR target. This gives the driver an actual
+draw for hidden meshes and empty instance pools before the existing loading
+fence. The game releases the target and scratch buffers before play.
+
+`firstShot.frame` marks the first confirmed local shot of the match.
+`firstShot.frames` keeps that interval and up to three following intervals,
+including frames under 50 ms. Compare their frame numbers with `worst.frame`
+to check for a delay in presentation. `firstShot.atMs` uses the page clock.
+No button events are stored.
+
+With GPU sampling enabled, `gpuTiming.firstShotMs` reuses a periodic sample
+on that frame or starts a query before rendering. It stays null if the timer
+is busy, unsupported, interrupted, disjoint or still waiting for results.
+The report never waits for GPU queries.
+
+### Zoom transitions
+
+All magnified views default to a single main-camera render. Detachable optics
+retain their original 3D frames and use the selected power directly. On the
+SCAR-L, for example, the default 3.5× view leaves the surrounding scene
+visible. The pane blends over the world after the foreground depth fill and
+before the opaque model, keeping the solid geometry behind the glass hidden.
+The same draw adds a small marker clipped to the pane. It uses no scene copy.
+
+Built-in optics keep their full-screen presentation. To preserve the
+fraction of the circle filled by an object, multiply the fixed power by the HUD
+diameter divided by the projected inset diameter. Both diameters are measured
+in units of viewport height. Each model caches the pane's radius-to-depth
+ratio in its final pose, including inherited scale. The viewmodel FOV and
+viewport aspect determine the remaining conversion. No animated transforms
+are sampled for this correction. The native 4×/8× overlay needs no conversion.
+
+Mouse gain tracks the displayed projection throughout the transition.
+Neither single-camera path allocates an inset camera or render target.
+Their reports show `lensDrawn` set to `false` and `lensSize` set to `null`.
+
+The Scope rendering setting also offers Picture in picture for fixed powers.
+The variable 4×/8× view always uses FOV zoom. Switching back to FOV zoom
+releases the inset target without rebuilding the current model.
+
+An optional picture-in-picture lens reserves its color and depth buffers at the
+screen-size bucket used during play. The boot preview samples the cleared
+target in a 24×24 foreground draw. The first visible capture still renders
+the current world. Full-screen overlays lay out the mask and readout while
+transparent and retain the original fade between 80% and 92% progress.
+After the fade, the renderer skips the empty foreground pass and pauses
+its lighting captures until a visible model or camera prop needs them.
+The inset path keeps its own refresh cadence, with immediate refresh when
+the image becomes invalid. A stable field of view reuses the projection.
+Each render target reuses its draw filter while the camera, scene and
+renderer hook stay the same.
+
+`firstScope` identifies the first in-model marker (`framed`), inset render
+(`lens`) or full-screen reveal (`overlay`). It keeps up to eight completed
+frames starting there.
+`gpuTiming.firstScopeMs` covers the sampled part of that frame through
+render submission when GPU timing is available. It cannot isolate the lens
+pass or measure DOM compositing. A null value means no usable sample.
+
+For a later stall, inspect `worst.scope` or the matching `recent[].scope`.
+These snapshots include zoom progress, overlay visibility, inset dimensions,
+whether a second world draw was submitted and whether the target changed
+size. The top-level `resized` flag tracks the main renderer independently.
+
 ### Depot replay
 
 Run `node tools/perf/actor_matrices.mjs --low --pacing` to time 1,200 updates

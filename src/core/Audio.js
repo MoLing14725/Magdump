@@ -7,7 +7,8 @@ import * as THREE from 'three';
  * environment tail via a convolution reverb. Distant shots get low-passed and delayed.
  */
 export class Audio {
-  constructor(volume = 0.8) {
+  constructor(volume = 0.8, timing) {
+    this.timing = timing;
     this.ctx = null;
     this._resumePending = 0;
     this.buffers = new Map();
@@ -124,6 +125,9 @@ export class Audio {
   }
 
   async load(name, url) {
+    const path = this.timing && String(url).replace(/^\.\/assets\//, '');
+    const finish = this.timing?.begin('audioLoad', path);
+    let decoded;
     try {
       const res = await fetch(url);
       if (!res.ok) throw new Error(res.status);
@@ -131,10 +135,15 @@ export class Audio {
       // Share one decoder before the user gesture. Only its sample rate
       // matters for decodeAudioData, since we never render an offline mix.
       const ctx = this.ctx || (this._decoder ??= new OfflineAudioContext(2, 1, 44100));
+      decoded = this.timing?.begin('audioDecode', path);
       const buf = await ctx.decodeAudioData(arr);
+      decoded?.();
       if (!this.buffers.has(name)) this.buffers.set(name, []);
       this.buffers.get(name).push(buf);
+      finish?.();
     } catch (e) {
+      decoded?.(false);
+      finish?.(false);
       console.warn('audio load failed', name, url, e);
     }
   }

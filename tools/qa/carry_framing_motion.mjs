@@ -7,6 +7,7 @@ import { PRIMARY_LIST, SECONDARY_LIST } from '../../src/game/weapons/WeaponDefs.
 
 const ids = [...PRIMARY_LIST, ...SECONDARY_LIST];
 const { g, equip, mouse, key } = await inputFixture(ids);
+g.settings.scopeMode = 'pip';
 const view = g.viewmodel, camera = view.viewCam, models = new GunModels({});
 for (const [id, mesh] of Object.entries(view.models.src)) models._prepGun(id, mesh);
 

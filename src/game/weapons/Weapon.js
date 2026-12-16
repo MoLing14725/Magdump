@@ -1,8 +1,6 @@
 import { computeStats } from './WeaponDefs.js';
+import { scopeView } from '../../render/Zoom.js';
 import { clamp, DEG, smoothstep } from '../../core/MathUtil.js';
-
-// Keep input gain in phase with the lens as it fades in and out.
-export const lensBlend = ads => smoothstep(clamp((ads - 0.16) / 0.55, 0, 1));
 
 // Spread bloom tuning (shared by player and bots). Each shot adds spreadPerShot*GAIN (cap CAP x spreadMax).
 // Recovery starts after one capped shot interval plus DELAY. Every
@@ -86,16 +84,11 @@ export class Weapon {
     return true;
   }
 
-  /**
-   * Main-camera magnification at full ADS. Compact scopes leave the surrounding
-   * world at 1x. The original 3.5x keeps its slight peripheral zoom.
-   */
+  /** Selected power before the camera fits the inset image to the HUD. */
   zoom() {
     const s = this.stats;
-    if (s.lensOnly) return 1;
-    if (s.scope && !s.overlay) return Math.min(1.3, s.zoomLevel);
-    if (s.variable) return s.variable[this.zoomIndex] ?? s.zoomLevel;
-    return s.zoomLevel;
+    if (scopeView(s, this.owner?.game?.settings) === 'lens') return s.lensOnly ? 1 : Math.min(1.3, s.zoomLevel);
+    return s.variable?.[this.zoomIndex] ?? s.zoomLevel;
   }
 
   /** Magnification seen through a picture-in-picture lens. */

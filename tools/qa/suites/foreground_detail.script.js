@@ -1,7 +1,8 @@
 // Run with tools/qa/submit.mjs perf in a fresh page. This measures images, never timing.
 (async () => {
   const g = window.__game, q = window.__qa, vm = g.viewmodel, r = g.renderer.renderer;
-  const gl = r.getContext(), target = vm.scopeRT.clone(), scene = vm.viewScene, cam = vm.viewCam;
+  const gl = r.getContext(), hdr = g.renderer.composer.inputBuffer, scene = vm.viewScene, cam = vm.viewCam;
+  const target = new hdr.constructor(1, 1, { type: hdr.texture.type });
   const check = (ok, msg) => { if (!ok) throw Error('Foreground: ' + msg); };
   const old = { skip: window.__qaSkipRender, paused: g.paused, god: g.settings.godMode, primary: g.settings.loadout.primary };
   const rows = [];
